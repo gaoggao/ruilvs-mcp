@@ -46,7 +46,7 @@ SAMPLE_SEARCH: dict[str, Any] = {
             "match_score": 2,
             "weak_dimensions": ["domain"],
             "source_count": 2,
-            "sources": [{"title": "t", "url": "https://example-a.com/1", "source_date": ""}],
+            "sources": [{"title": "t", "url": "https://example-a.com/1", "date": ""}],
         }
     ],
     "needs_more_info": False,
@@ -149,6 +149,9 @@ async def test_search_company_passes_backend_payload_through_unchanged() -> None
     assert _payload(res) == SAMPLE_SEARCH  # passthrough, hooks untouched
     assert _payload(res)["brand"]["name"] == "RUILVS"
     assert _payload(res)["links"] == LINKS
+    # Real backend source rows are {title, url, date} -- pin the sub-keys.
+    assert set(_payload(res)["candidates"][0]["sources"][0]) == {"title", "url", "date"}
+    assert "needs_more_info" in _payload(res)
     assert len(recorded) == 1
     req = recorded[0]
     assert req.url.path == "/api/ruilvs/ai/search-company"
@@ -427,21 +430,24 @@ async def test_404_maps_to_http_404() -> None:
     assert body["code"] == "http_404"
 
 
-async def test_redirect_is_followed() -> None:
+async def test_redirect_is_not_followed_and_says_why() -> None:
+    """301/302/303 would replay the POST as a bodiless GET, so redirects are refused."""
     recorded: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         recorded.append(request)
-        if len(recorded) == 1:
-            return httpx.Response(301, headers={"Location": "https://api.test/api/ruilvs/ai/search-company"})
-        return httpx.Response(200, json=SAMPLE_SEARCH)
+        return httpx.Response(301, headers={"Location": "https://api.test/api/ruilvs/ai/search-company"})
 
     srv = _server(httpx.MockTransport(handler), base_url="https://www.api.test")
     async with mcp.Client(srv) as client:
         res = await client.call_tool("search_company", {"query": "haier"})
-    assert res.is_error is False
-    assert _payload(res) == SAMPLE_SEARCH
-    assert len(recorded) == 2
+    assert res.is_error is True
+    body = _payload(res)
+    assert body["status"] == 301
+    assert body["code"] == "http_301"
+    assert "RUILVS_API_BASE" in body["message"]
+    assert len(recorded) == 1  # the POST was not replayed
+    assert recorded[0].method == "POST"
 
 
 async def test_timeout_maps_to_timeout_error() -> None:
@@ -587,3 +593,109 @@ def test_stdio_entry_runs_stdio(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stdio_entry, "build_server", lambda: FakeServer())
     stdio_entry.main()
     assert captured == {"transport": "stdio"}
+
+
+async def test_blank_query_says_required_not_length() -> None:
+    """A whitespace-only query was not supplied, so the message must ask for it."""
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "   "})
+    body = _payload(res)
+    assert body["code"] == "invalid_input"
+    assert "required" in body["message"]
+    assert "got " not in body["message"]  # the length message, not the required one
+    assert recorded == []
+
+
+async def test_query_is_trimmed_before_sending() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
+    async with mcp.Client(srv) as client:
+        await client.call_tool("search_company", {"query": "  haier  "})
+    assert json.loads(recorded[0].content) == {"query": "haier", "language": "en"}
+
+
+async def test_single_char_message_reports_the_real_length() -> None:
+    srv = _server(_transport([], body=SAMPLE_SEARCH))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "a"})
+    assert "(got 1)" in _payload(res)["message"]
+
+
+async def test_backend_400_without_code_falls_back_to_invalid_input() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, status=400, body={"ok": False, "message": ""}))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    body = _payload(res)
+    assert body["status"] == 400
+    assert body["code"] == "invalid_input"
+
+
+async def test_bool_retry_after_is_ignored() -> None:
+    """`retry_after: true` is not a duration: never render it as a number."""
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(
+        recorded, status=429,
+        body={"ok": False, "code": "rate_limited", "message": "", "retry_after": True},
+    ))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    body = _payload(res)
+    assert body["status"] == 429
+    assert "retry_after" not in body
+
+
+async def test_infinite_retry_after_stays_a_429() -> None:
+    """An infinite retry_after must not become internal_error and lose the status."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            429,
+            content=b'{"ok": false, "code": "rate_limited", "message": "", "retry_after": Infinity}',
+            headers={"content-type": "application/json"},
+        )
+
+    srv = _server(httpx.MockTransport(handler))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    body = _payload(res)
+    assert body["status"] == 429
+    assert body["code"] == "rate_limited"
+    assert "retry_after" not in body
+
+
+async def test_non_ascii_payload_is_passed_through_verbatim() -> None:
+    """Chinese text and emoji must survive unescaped in the tool text."""
+    payload = dict(SAMPLE_SNAPSHOT)
+    payload["direct_answer"] = "青岛海尔智家有限公司在业 ✅"
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, body=payload))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("get_company_snapshot", {"uscc": "91370200MA3C123456"})
+    assert _payload(res) == payload
+    assert "青岛海尔智家有限公司在业 ✅" in res.content[0].text
+    assert "\\u" not in res.content[0].text
+
+
+async def test_scheme_less_base_url_is_invalid_config() -> None:
+    srv = build_server(lambda: RuilvsClient(base_url="api.test"))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    assert res.is_error is True
+    assert _payload(res)["code"] == "invalid_config"
+
+
+async def test_crash_is_logged_with_traceback(caplog: pytest.LogCaptureFixture) -> None:
+    """An unexpected failure must leave a traceback in the log, not vanish silently."""
+    import logging
+
+    def factory() -> RuilvsClient:
+        raise RuntimeError("boom")
+
+    srv = build_server(factory)
+    with caplog.at_level(logging.ERROR, logger="ruilvs_mcp"):
+        async with mcp.Client(srv) as client:
+            res = await client.call_tool("search_company", {"query": "haier"})
+    assert _payload(res)["code"] == "internal_error"
+    assert any(rec.exc_info for rec in caplog.records if rec.name == "ruilvs_mcp")

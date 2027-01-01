@@ -65,7 +65,7 @@ The default bind address is `127.0.0.1` on purpose: the MCP SDK's DNS-rebinding 
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RUILVS_API_BASE` | `https://ruilvs.com` | Base URL of the RUILVS REST API, without a query string or fragment. Point it at a local backend (e.g. `http://127.0.0.1:8000`) while developing. Redirects are followed, so `https://www.ruilvs.com` also works. |
+| `RUILVS_API_BASE` | `https://ruilvs.com` | Base URL of the RUILVS REST API: an absolute `http(s)` URL with a host and no query string or fragment. Point it at a local backend (e.g. `http://127.0.0.1:8000`) while developing. Redirects are **not** followed (a 301/302/303 would resend the POST as a bodiless GET), so give the final URL — `https://ruilvs.com`, not `https://www.ruilvs.com`. |
 | `RUILVS_MCP_TIMEOUT` | `30` | Per-phase HTTP timeout in seconds (connect / read / write / pool, as in `httpx` — not a wall-clock cap on the whole call). |
 | `RUILVS_MCP_HOST` | `127.0.0.1` | Host for the streamable HTTP transport. |
 | `RUILVS_MCP_PORT` | `8787` | Port for the streamable HTTP transport (path is `/mcp`). |
@@ -103,7 +103,7 @@ Example response (trimmed). `brand` and `links` sit at the **top level** for sea
       "match_score": 2,
       "weak_dimensions": ["domain"],
       "source_count": 2,
-      "sources": [{"title": "…", "url": "https://…", "source_date": ""}]
+      "sources": [{"title": "…", "url": "https://…", "date": ""}]
     }
   ],
   "needs_more_info": false,
@@ -214,9 +214,9 @@ Failures come back as MCP tool errors (`isError: true`) whose text is always the
 | --- | --- | --- |
 | `missing_target` | `null` | `get_company_snapshot` without `candidate_id`, `uscc` or `cn_name` — caught locally. |
 | `invalid_input` | `null` | Local check failed: blank or single-character `query`, `query` over 200 characters, several targets at once, non-string argument, unsupported `lang`. No request is made. |
-| `invalid_config` | `null` | `RUILVS_API_BASE` contains `?` or `#`. |
+| `invalid_config` | `null` | `RUILVS_API_BASE` is not an absolute `http(s)` URL with a host, or it contains `?` or `#`. |
 | `rate_limited` | `429` | The API asked you to slow down — wait `retry_after` seconds when present. |
-| `empty_query`, `invalid_candidate_id`, `missing_target`, `invalid_lang` | `400` | The API rejected the request. The `code` is whatever the backend returned, with its own `message`. |
+| `empty_query`, `invalid_candidate_id`, `missing_target`, `invalid_input` | `400` | The API rejected the request. The `code` and `message` are whatever the backend returned (`invalid_input` at 400 means a value was too long or of the wrong type). The backend never rejects `lang`: it silently falls back to `en`, while this MCP server rejects an unsupported `lang` locally instead. |
 | `error` | `5xx` | The backend failed. It answers 5xx with `code: "error"`; `upstream_error` is used only when a proxy returns 5xx without a JSON `code`. Retry later. |
 | `http_<status>` | other | Any other unexpected status (e.g. `http_404`, `http_405`), with the backend message when there is one. |
 | `timeout` | `null` | No answer within `RUILVS_MCP_TIMEOUT` (per connect/read/write/pool phase, default 30s). |

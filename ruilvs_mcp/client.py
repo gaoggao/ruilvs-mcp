@@ -14,7 +14,9 @@ validation) is raised as RuilvsApiError with a stable JSON shape:
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -68,10 +70,14 @@ def _bad_input(message: str) -> RuilvsApiError:
 
 
 def _int_or_none(value: Any) -> int | None:
+    """Parse a retry_after value; anything non-finite, negative or non-numeric is ignored."""
     if isinstance(value, bool):
         return None
-    if isinstance(value, (int, float)) and value >= 0:
-        return int(value)
+    if isinstance(value, float):
+        # inf/nan would raise OverflowError/ValueError in int() and hide the real status.
+        return int(value) if math.isfinite(value) and value >= 0 else None
+    if isinstance(value, int):
+        return value if value >= 0 else None
     if isinstance(value, str) and value.strip().isdigit():
         return int(value.strip())
     return None
@@ -123,6 +129,17 @@ def _handle_response(response: httpx.Response) -> dict[str, Any]:
             code="bad_response",
             message="The RUILVS API returned a non-JSON object.",
         )
+    if 300 <= response.status_code < 400:
+        raise RuilvsApiError(
+            status=response.status_code,
+            code=code or f"http_{response.status_code}",
+            message=(
+                f"The RUILVS API redirected (HTTP {response.status_code}) to "
+                f"{response.headers.get('location') or 'another URL'}. Redirects are not followed "
+                "on purpose (301/302/303 would resend this POST as a bodiless GET), so point "
+                "RUILVS_API_BASE at the final URL, e.g. https://ruilvs.com rather than https://www.ruilvs.com."
+            ),
+        )
     raise RuilvsApiError(
         status=response.status_code,
         code=code or f"http_{response.status_code}",
@@ -153,6 +170,34 @@ def _check_len(value: str, limit: int, field: str) -> None:
         raise _bad_input(f"{field} must be at most {limit} characters (got {len(value)}).")
 
 
+def normalize_base_url(raw: str) -> str:
+    """Validate RUILVS_API_BASE / base_url: absolute http(s) URL, no query string or fragment."""
+    candidate = (raw or "").strip().rstrip("/")
+    if not candidate:
+        raise RuilvsApiError(
+            code="invalid_config",
+            message="RUILVS_API_BASE is empty. Set it to an absolute http(s) URL, e.g. https://ruilvs.com.",
+        )
+    if "?" in candidate or "#" in candidate:
+        raise RuilvsApiError(
+            code="invalid_config",
+            message=(
+                "RUILVS_API_BASE must be a plain base URL: it may not contain a query string ('?')"
+                " or a fragment ('#')."
+            ),
+        )
+    parts = urlsplit(candidate)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise RuilvsApiError(
+            code="invalid_config",
+            message=(
+                f"RUILVS_API_BASE must be an absolute http(s) URL with a host (got {candidate!r}). "
+                "Use e.g. https://ruilvs.com or http://127.0.0.1:8000."
+            ),
+        )
+    return candidate
+
+
 class RuilvsClient:
     """Thin async client for the RUILVS AI REST API (one HTTP POST per call)."""
 
@@ -162,15 +207,7 @@ class RuilvsClient:
         timeout: float | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        self.base_url = (base_url or config.api_base()).rstrip("/")
-        if "?" in self.base_url or "#" in self.base_url:
-            raise RuilvsApiError(
-                code="invalid_config",
-                message=(
-                    "RUILVS_API_BASE must be a plain base URL: it may not contain a query string ('?')"
-                    " or a fragment ('#')."
-                ),
-            )
+        self.base_url = normalize_base_url(base_url if base_url is not None else config.api_base())
         self.timeout = float(timeout if timeout is not None else config.timeout_seconds())
         # Optional httpx transport injection (tests use httpx.MockTransport).
         self._transport = transport
@@ -179,7 +216,11 @@ class RuilvsClient:
         url = f"{self.base_url}{path}"
         try:
             async with httpx.AsyncClient(
-                timeout=self.timeout, transport=self._transport, follow_redirects=True
+                timeout=self.timeout,
+                transport=self._transport,
+                # Not following redirects: a 301/302/303 would replay this POST as a
+                # bodiless GET (and a 307 would forward the query to another host).
+                follow_redirects=False,
             ) as http:
                 response = await http.post(
                     url,
@@ -214,7 +255,7 @@ class RuilvsClient:
                 "domain, email or phone (at least 2 characters)."
             )
         if len(text) < 2:
-            raise _bad_input("query must be at least 2 characters (got 1).")
+            raise _bad_input(f"query must be at least 2 characters (got {len(text)}).")
         _check_len(text, MAX_QUERY_CHARS, "query")
         language = validate_lang(lang)
         return await self._post(config.SEARCH_PATH, {"query": text, "language": language})

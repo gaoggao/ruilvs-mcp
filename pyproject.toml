@@ -14,6 +14,12 @@ dependencies = [
     "httpx>=0.27",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+]
+
 [project.scripts]
 ruilvs-mcp = "ruilvs_mcp.__main__:main"
 ruilvs-mcp-http = "ruilvs_mcp.http:main"

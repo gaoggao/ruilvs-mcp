@@ -233,9 +233,11 @@ Failures come back as MCP tool errors (`isError: true`) whose text is always the
 ## Developing & tests
 
 ```bash
-uv run --with pytest --with pytest-asyncio pytest -q
-# or inside a venv: pip install -e . && pytest -q
+pip install -e ".[dev]" && pytest -q
+# or without a checkout: uv run --with pytest --with pytest-asyncio pytest -q
 ```
+
+The `dev` extra is declared in `pyproject.toml` (`pytest>=8`, `pytest-asyncio>=0.24`), so a fresh clone and `pip install -e ".[dev]"` is enough — no undeclared test plugins.
 
 All HTTP is mocked (`httpx.MockTransport`): the tests never hit production and never consume search quota. The payload fixtures mirror the real backend shape (search: top-level `brand`/`links`; snapshot: nested `hooks`), and that difference is asserted so the passthrough test cannot pass on an invented structure.
 

@@ -38,10 +38,15 @@ from .client import RuilvsApiError, RuilvsClient, validate_lang
 logger = logging.getLogger("ruilvs_mcp")
 
 INSTRUCTIONS = (
-    "RUILVS tools look up Chinese companies for free (ruilvs.com). "
-    "Use search_company first, then get_company_snapshot with a candidate_id, USCC or Chinese name. "
-    "Results come from public records: fields marked verified matched at least two independent public sources, "
-    "single-source values are marked as such, and gaps say what the free tier could not verify. "
+    "RUILVS is one free China company lookup (ruilvs.com): search_company locates the company from any clue "
+    "(Chinese or English name, unified social credit code, website domain, email, phone or partial address); when several "
+    "similar companies match it returns numbered candidates — ask the user to reply with the number and call "
+    "get_company_snapshot with search_id + choice. get_company_snapshot returns report_text, a plain-text company sheet "
+    "ready to show (registration status first: Active / Deregistered / Revoked / No registration record found / To be "
+    "verified; basic information in Chinese with English or Spanish renderings; subscribed vs paid-in capital; "
+    "shareholders summary; three operating and three risk signals) plus the same data as structured fields. "
+    "Values marked verified matched at least two independent public pages, single-source values are marked as such. "
+    "Input clues (email, domain, phone, address) are used only to locate the company and never appear in the output. "
     "RUILVS is not a law firm and this is not legal advice. "
     "Free tier: no API key, no charge, rate-limited by interval per IP — please do not bulk-scrape. "
     "For a full dossier, call get_deep_report_entry for the sample and order links."
@@ -124,10 +129,12 @@ def build_server(client_factory: Callable[[], RuilvsClient] | None = None) -> MC
     @server.tool(
         name="search_company",
         description=(
-            "Free Chinese company lookup by RUILVS. Pass query as a string: English name, Chinese name, "
-            "unified social credit code (USCC), website domain, email or phone (2-200 characters). Returns "
-            "candidate companies with match dimensions, match score and source links, plus the RUILVS "
-            "brand and deep-report / sample / order links. Optional lang: en (default), es or zh."
+            "Locate a Chinese company (free, by RUILVS) from any clue in query: Chinese or English name, unified "
+            "social credit code (USCC), website domain, email, phone or part of the address (2-200 characters). "
+            "Returns numbered candidates (choice 1, 2, 3 ...) with name, status, established year and location, "
+            "a search_id, and confident=true when one company matched clearly. If needs_more_info is true, show the "
+            "numbered list and ask the user to reply with a number; then call get_company_snapshot with search_id and choice. "
+            "Optional lang: en (default), es or zh."
         ),
     )
     async def search_company(query: TextArg = "", lang: TextArg = "en") -> CallToolResult:
@@ -143,23 +150,27 @@ def build_server(client_factory: Callable[[], RuilvsClient] | None = None) -> MC
     @server.tool(
         name="get_company_snapshot",
         description=(
-            "Free three-layer company snapshot by RUILVS. Pass exactly one target: candidate_id (from "
-            "search_company), uscc or cn_name; optional lang: en (default), es or zh. Returns the backend "
-            "payload unchanged: direct answer, basic registration fields with verification status "
-            "(verified / single_source / short_value / conflict / not_found), operating and risk signals, "
-            "gaps, and hooks.brand plus hooks.links (deep report / sample / order)."
+            "Issue the free company sheet by RUILVS (about three pages, plain text). Pass exactly one target: "
+            "search_id + choice (the number the user replied with from search_company), candidate_id, uscc or cn_name; "
+            "optional lang: en (default), es or zh. Returns report_text (show it to the user as is: registration status "
+            "first, then basic information, business scope, shareholders summary, operating and risk signals, disclaimer "
+            "and links) plus the same content as structured fields with verification status "
+            "(verified / single_source / conflict / not_found / not_disclosed)."
         ),
     )
     async def get_company_snapshot(
         candidate_id: TextArg = "",
         uscc: TextArg = "",
         cn_name: TextArg = "",
+        search_id: TextArg = "",
+        choice: TextArg = "",
         lang: TextArg = "en",
     ) -> CallToolResult:
         try:
             client = factory()
             data = await client.company_snapshot(
-                candidate_id=candidate_id, uscc=uscc, cn_name=cn_name, lang=lang,
+                candidate_id=candidate_id, uscc=uscc, cn_name=cn_name,
+                search_id=search_id, choice=choice, lang=lang,
             )
         except RuilvsApiError as exc:
             return _err(exc)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -26,6 +27,7 @@ USER_AGENT = "ruilvs-mcp/0.1.0 (+https://ruilvs.com)"
 
 # Local caps mirror the backend limits so oversized input never leaves the machine.
 MAX_QUERY_CHARS = 200
+MAX_SEARCH_ID_CHARS = 8192
 MAX_CANDIDATE_ID_CHARS = 2048
 MAX_USCC_CHARS = 32
 MAX_CN_NAME_CHARS = 200
@@ -266,30 +268,42 @@ class RuilvsClient:
         candidate_id: Any = "",
         uscc: Any = "",
         cn_name: Any = "",
+        search_id: Any = "",
+        choice: Any = "",
         lang: Any = "en",
     ) -> dict[str, Any]:
-        """get_company_snapshot tool -> POST /api/ruilvs/ai/company-snapshot."""
+        """get_company_snapshot tool -> POST /api/ruilvs/ai/company-snapshot.
+
+        Exactly one target: candidate_id, uscc, cn_name, or the pair search_id + choice
+        (the number the user replied with from a previous search_company call).
+        """
         cid = _text_arg(candidate_id, "candidate_id")
         code = _text_arg(uscc, "uscc")
         name = _text_arg(cn_name, "cn_name")
-        provided = [k for k, v in (("candidate_id", cid), ("uscc", code), ("cn_name", name)) if v]
+        sid = _text_arg(search_id, "search_id")
+        pick = _text_arg(choice, "choice").strip()
+        if pick and not sid:
+            raise _bad_input("choice requires search_id from the same search_company call.")
+        provided = [k for k, v in (("candidate_id", cid), ("uscc", code), ("cn_name", name), ("search_id+choice", sid)) if v]
         if not provided:
             raise RuilvsApiError(
                 code="missing_target",
                 message=(
-                    "Provide one of candidate_id, uscc or cn_name "
-                    "(candidate_id comes from a previous search_company call)."
+                    "Provide one of search_id+choice (the number the user replied with), candidate_id, uscc or cn_name."
                 ),
             )
         if len(provided) > 1:
             raise _bad_input(
                 "Provide exactly one target, not several: got "
                 + ", ".join(provided)
-                + " (pass only one of candidate_id, uscc or cn_name)."
+                + " (pass only one of search_id+choice, candidate_id, uscc or cn_name)."
             )
         _check_len(cid, MAX_CANDIDATE_ID_CHARS, "candidate_id")
         _check_len(code, MAX_USCC_CHARS, "uscc")
         _check_len(name, MAX_CN_NAME_CHARS, "cn_name")
+        _check_len(sid, MAX_SEARCH_ID_CHARS, "search_id")
+        if pick and not re.fullmatch(r"[1-9][0-9]{0,1}", pick):
+            raise _bad_input("choice must be the number of a candidate from search_company (1, 2, 3 ...).")
         language = validate_lang(lang)
         payload: dict[str, Any] = {"language": language}
         if cid:
@@ -298,4 +312,8 @@ class RuilvsClient:
             payload["uscc"] = code
         if name:
             payload["cn_name"] = name
+        if sid:
+            payload["search_id"] = sid
+            if pick:
+                payload["choice"] = pick
         return await self._post(config.SNAPSHOT_PATH, payload)

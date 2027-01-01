@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "ruilvs-mcp"
+version = "0.1.0"
+description = "MCP server for the RUILVS free China supplier verification API (ruilvs.com)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "mcp>=2,<3",
+    "httpx>=0.27",
+]
+
+[project.scripts]
+ruilvs-mcp = "ruilvs_mcp.__main__:main"
+ruilvs-mcp-http = "ruilvs_mcp.http:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["ruilvs_mcp"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]

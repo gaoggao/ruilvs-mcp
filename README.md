@@ -125,16 +125,17 @@ Example response (trimmed). `brand` and `links` sit at the **top level** for sea
 
 ### 2. `get_company_snapshot`
 
-Three-layer snapshot: a direct answer, basic registration fields with verification status, operating and risk signals, and the gaps the free tier could not verify.
+Issues the free company sheet (plain text, about three pages): registration status first (Active / Deregistered / Revoked / No registration record found / To be verified), basic registration fields in Chinese with English or Spanish renderings, subscribed vs paid-in capital, business scope, shareholders summary, operating and risk signals, disclaimer and links — plus the same data as structured `fields` with verification status.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `candidate_id` | string | exactly one of the three | Token from a previous `search_company` call. |
+| `search_id` + `choice` | string | exactly one of the four | The number the user replied with from a previous `search_company` call (e.g. `2`), plus its `search_id`. |
 | `uscc` | string | exactly one of the three | 18-character unified social credit code. |
-| `cn_name` | string | exactly one of the three | Chinese company name. |
+| `cn_name` | string | exactly one of the four | Chinese company name. |
+| `candidate_id` | string | exactly one of the four | Token from a previous `search_company` call. |
 | `lang` | string | no | `en` (default), `es` or `zh`. |
 
-Pass exactly one target. Passing several is rejected locally with `invalid_input` before any request (the backend would otherwise mix them silently: an explicit `uscc` wins and the `candidate_id` token only fills the gaps, and when no `uscc` is given the snapshot resolver prefers `cn_name`).
+Pass exactly one target (the pair `search_id` + `choice` counts as one). Passing several is rejected locally with `invalid_input` before any request (the backend would otherwise mix them silently: an explicit `uscc` wins and the `candidate_id` token only fills the gaps, and when no `uscc` is given the snapshot resolver prefers `cn_name`).
 
 Example response (trimmed). For snapshots the hooks are nested under **`hooks`** — `hooks.brand` and `hooks.links`, there is no top-level `brand`/`links`:
 
@@ -212,11 +213,11 @@ Failures come back as MCP tool errors (`isError: true`) whose text is always the
 
 | `code` | `status` | When |
 | --- | --- | --- |
-| `missing_target` | `null` | `get_company_snapshot` without `candidate_id`, `uscc` or `cn_name` — caught locally. |
+| `missing_target` | `null` | `get_company_snapshot` without `search_id`+`choice`, `candidate_id`, `uscc` or `cn_name` — caught locally. |
 | `invalid_input` | `null` | Local check failed: blank or single-character `query`, `query` over 200 characters, several targets at once, non-string argument, unsupported `lang`. No request is made. |
 | `invalid_config` | `null` | `RUILVS_API_BASE` is not an absolute `http(s)` URL with a host, or it contains `?` or `#`. |
 | `rate_limited` | `429` | The API asked you to slow down — wait `retry_after` seconds when present. |
-| `empty_query`, `invalid_candidate_id`, `missing_target`, `invalid_input` | `400` | The API rejected the request. The `code` and `message` are whatever the backend returned (`invalid_input` at 400 means a value was too long or of the wrong type). The backend never rejects `lang`: it silently falls back to `en`, while this MCP server rejects an unsupported `lang` locally instead. |
+| `empty_query`, `invalid_candidate_id`, `invalid_search_id`, `invalid_choice`, `ambiguous` (with numbered `candidates`), `missing_target`, `invalid_input` | `400` | The API rejected the request. The `code` and `message` are whatever the backend returned (`invalid_input` at 400 means a value was too long or of the wrong type). The backend never rejects `lang`: it silently falls back to `en`, while this MCP server rejects an unsupported `lang` locally instead. |
 | `error` | `5xx` | The backend failed. It answers 5xx with `code: "error"`; `upstream_error` is used only when a proxy returns 5xx without a JSON `code`. Retry later. |
 | `http_<status>` | other | Any other unexpected status (e.g. `http_404`, `http_405`), with the backend message when there is one. |
 | `timeout` | `null` | No answer within `RUILVS_MCP_TIMEOUT` (per connect/read/write/pool phase, default 30s). |

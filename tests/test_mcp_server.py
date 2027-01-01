@@ -144,7 +144,7 @@ async def test_every_argument_is_advertised_as_a_string() -> None:
     """The input schema must tell clients the arguments are strings (not untyped)."""
     expected = {
         "search_company": {"query", "lang"},
-        "get_company_snapshot": {"candidate_id", "uscc", "cn_name", "lang"},
+        "get_company_snapshot": {"candidate_id", "uscc", "cn_name", "search_id", "choice", "lang"},
         "get_deep_report_entry": {"lang"},
     }
     srv = _server(_transport([]))
@@ -203,6 +203,50 @@ async def test_get_company_snapshot_passes_real_payload_and_hooks() -> None:
     req = recorded[0]
     assert req.url.path == "/api/ruilvs/ai/company-snapshot"
     assert json.loads(req.content) == {"language": "en", "candidate_id": "cand_0001.abcdef"}
+
+
+async def test_get_company_snapshot_search_id_choice_flow() -> None:
+    """候选编号流程：search_id + choice 原样透传到后端，返回 report_text 与结构化字段。"""
+    recorded: list[httpx.Request] = []
+    body = {
+        "ok": True, "status": "ok", "found": True, "language": "en",
+        "registration_status": {"conclusion": "active", "text": "Active (在营)"},
+        "report_text": "RUILVS — China Company Lookup\n────────\n1. Registration status\n   Active (在营)",
+        "fields": {"registration_status": {"label": "Registration status", "value": "Active (在营)", "verification": "verified"}},
+        "hooks": {"brand": {"name": "RUILVS", "url": "https://ruilvs.com"}, "links": dict(LINKS)},
+        "chain_calls": {"search_calls": 3, "fetch_calls": 0},
+    }
+    srv = _server(_transport(recorded, body=body))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool(
+            "get_company_snapshot", {"search_id": "s.abc.sig", "choice": "2", "lang": "en"})
+    assert res.is_error is False
+    payload = _payload(res)
+    assert payload == body
+    assert payload["report_text"].startswith("RUILVS — China Company Lookup")
+    assert payload["registration_status"]["conclusion"] == "active"
+    assert json.loads(recorded[0].content) == {"language": "en", "search_id": "s.abc.sig", "choice": "2"}
+
+
+async def test_get_company_snapshot_choice_without_search_id_is_local_error() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, body=SAMPLE_SNAPSHOT))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("get_company_snapshot", {"choice": "1"})
+    assert res.is_error is True
+    assert "choice requires search_id" in res.content[0].text
+    assert recorded == []  # 本地拦下，不发网络
+
+
+async def test_get_company_snapshot_rejects_non_numeric_choice_and_multiple_targets() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, body=SAMPLE_SNAPSHOT))
+    async with mcp.Client(srv) as client:
+        bad = await client.call_tool("get_company_snapshot", {"search_id": "s.abc.sig", "choice": "two"})
+        both = await client.call_tool("get_company_snapshot", {"search_id": "s.abc.sig", "choice": "1", "uscc": "91370200163562681G"})
+    assert bad.is_error is True and recorded == []
+    assert both.is_error is True and "exactly one target" in both.content[0].text
+    assert recorded == []
 
 
 async def test_get_company_snapshot_accepts_uscc_or_cn_name() -> None:

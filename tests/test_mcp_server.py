@@ -140,6 +140,25 @@ async def test_exposes_exactly_three_tools() -> None:
     assert names == {"search_company", "get_company_snapshot", "get_deep_report_entry"}
 
 
+async def test_every_argument_is_advertised_as_a_string() -> None:
+    """The input schema must tell clients the arguments are strings (not untyped)."""
+    expected = {
+        "search_company": {"query", "lang"},
+        "get_company_snapshot": {"candidate_id", "uscc", "cn_name", "lang"},
+        "get_deep_report_entry": {"lang"},
+    }
+    srv = _server(_transport([]))
+    async with mcp.Client(srv) as client:
+        tools = await client.list_tools()
+    for tool in tools.tools:
+        schema = tool.input_schema
+        assert schema.get("type") == "object"
+        props = schema.get("properties") or {}
+        assert set(props) == expected[tool.name]
+        for name, spec in props.items():
+            assert spec.get("type") == "string", f"{tool.name}.{name} -> {spec}"
+
+
 async def test_search_company_passes_backend_payload_through_unchanged() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
@@ -680,6 +699,25 @@ async def test_non_ascii_payload_is_passed_through_verbatim() -> None:
 
 async def test_scheme_less_base_url_is_invalid_config() -> None:
     srv = build_server(lambda: RuilvsClient(base_url="api.test"))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    assert res.is_error is True
+    assert _payload(res)["code"] == "invalid_config"
+
+
+@pytest.mark.parametrize(
+    "base",
+    [
+        "ftp://api.test",
+        "file:///tmp/api",
+        "mailto:info@ruilvs.com",
+        "https://",
+        "https:///api",
+    ],
+)
+async def test_non_http_scheme_or_missing_host_is_invalid_config(base: str) -> None:
+    """Both halves of the base-URL check are pinned: bad scheme and missing host."""
+    srv = build_server(lambda: RuilvsClient(base_url=base))
     async with mcp.Client(srv) as client:
         res = await client.call_tool("search_company", {"query": "haier"})
     assert res.is_error is True

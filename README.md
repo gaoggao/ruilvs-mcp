@@ -134,7 +134,7 @@ Three-layer snapshot: a direct answer, basic registration fields with verificati
 | `cn_name` | string | exactly one of the three | Chinese company name. |
 | `lang` | string | no | `en` (default), `es` or `zh`. |
 
-Pass exactly one target. Passing several is rejected locally with `invalid_input` before any request (the backend would otherwise silently let `candidate_id` win over `uscc`, and `uscc` over `cn_name`).
+Pass exactly one target. Passing several is rejected locally with `invalid_input` before any request (the backend would otherwise mix them silently: an explicit `uscc` wins and the `candidate_id` token only fills the gaps, and when no `uscc` is given the snapshot resolver prefers `cn_name`).
 
 Example response (trimmed). For snapshots the hooks are nested under **`hooks`** — `hooks.brand` and `hooks.links`, there is no top-level `brand`/`links`:
 

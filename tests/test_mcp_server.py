@@ -2,6 +2,11 @@
 
 All HTTP is mocked (httpx.MockTransport) — no network, no production calls,
 no search quota burned.
+
+The fixtures mirror the REAL backend payloads (see the accepted REST layer):
+search puts brand/links at the top level, snapshot nests them under `hooks`.
+That difference is asserted explicitly so the "hooks are preserved" test cannot
+pass on an invented shape.
 """
 
 from __future__ import annotations
@@ -17,11 +22,18 @@ from ruilvs_mcp import config, http as http_entry
 from ruilvs_mcp.client import RuilvsClient
 from ruilvs_mcp.server import build_server
 
+LINKS = {
+    "deep_report": "https://ruilvs.com/products/pre_cooperation.html",
+    "sample_report": "https://ruilvs.com/samples/full-dd-sample-mosaic.pdf",
+    "order": "https://ruilvs.com/checkout.html",
+}
+
+# Shape of POST /api/ruilvs/ai/search-company (brand + links at top level).
 SAMPLE_SEARCH: dict[str, Any] = {
     "ok": True,
-    "found": True,
+    "status": "ok",
     "language": "en",
-    "query": {"kind": "name", "value": "haier"},
+    "query": "haier",
     "candidates": [
         {
             "candidate_id": "cand_0001.abcdef",
@@ -34,14 +46,22 @@ SAMPLE_SEARCH: dict[str, Any] = {
             "match_score": 2,
             "weak_dimensions": ["domain"],
             "source_count": 2,
-            "sources": [{"url": "https://www.example-a.com/1", "title": "a"}],
+            "sources": [{"title": "t", "url": "https://example-a.com/1", "source_date": ""}],
         }
     ],
-    "brand": {"name": "RUILVS", "url": "https://ruilvs.com"},
-    "links": dict(config.LINKS),
+    "needs_more_info": False,
+    "hint": "",
     "powered_by": "RUILVS",
+    "brand": {"name": "RUILVS", "url": "https://ruilvs.com"},
+    "links": dict(LINKS),
+    "weak_signal_note": "Weak signals need confirmation.",
+    "disclaimer": "Not a law firm.",
+    "data_as_of": "2027-01-01",
+    "chain_calls": {"primary_calls": 1, "fallback_calls": 0, "fallback_reason": ""},
+    "cached": False,
 }
 
+# Shape of POST /api/ruilvs/ai/company-snapshot: brand/links live under `hooks`.
 SAMPLE_SNAPSHOT: dict[str, Any] = {
     "ok": True,
     "status": "ok",
@@ -50,15 +70,40 @@ SAMPLE_SNAPSHOT: dict[str, Any] = {
     "query": {"kind": "uscc", "value": "91370200MA3C123456"},
     "direct_answer": "RUILVS public-record snapshot.",
     "basic_snapshot": {
-        "identity": {"official_name": "青岛海尔智家有限公司", "identity_confidence": "high", "identity_reason": "x"},
-        "fields": {"uscc": {"label": "Unified social credit code", "value": "91370200MA3C123456",
-                            "verification": "verified", "sources": 2}},
-        "operations": [],
-        "risks": [],
+        "identity": {
+            "official_name": "青岛海尔智家有限公司",
+            "identity_confidence": "high",
+            "identity_reason": "Matched in two independent public sources.",
+        },
+        "fields": {
+            "uscc": {
+                "value": "91370200MA3C123456",
+                "verification": "verified",
+                "sources": 2,
+                "label": "Unified social credit code",
+            },
+            "registered_capital": {
+                "value": "",
+                "verification": "not_found",
+                "sources": 0,
+                "label": "Registered capital",
+            },
+        },
+        "operations": [{"label": "Website / contact presence", "status": "found", "value": "", "source_url": "", "source_date": "", "note": ""}],
+        "risks": [{"label": "Administrative penalties", "status": "checked_zero", "value": "", "source_url": "", "source_date": "", "note": ""}],
     },
-    "gaps": [],
-    "brand": {"name": "RUILVS", "url": "https://ruilvs.com"},
-    "links": dict(config.LINKS),
+    "gaps": ["Registered capital: Not verified in the free tier — an in-depth report is recommended for review."],
+    "hooks": {
+        "powered_by": "RUILVS",
+        "brand": {"name": "RUILVS", "url": "https://ruilvs.com"},
+        "links": dict(LINKS),
+        "boundary": "Free tier covers basic public-record information only.",
+        "error_policy": "Errors are reported as JSON, never as invented data.",
+        "disclaimer": "Not a law firm and not legal advice.",
+    },
+    "data_as_of": "2027-01-01",
+    "chain_calls": {"primary_calls": 1, "fallback_calls": 0, "fallback_reason": ""},
+    "cached": False,
 }
 
 
@@ -103,7 +148,7 @@ async def test_search_company_passes_backend_payload_through_unchanged() -> None
     assert res.is_error is False
     assert _payload(res) == SAMPLE_SEARCH  # passthrough, hooks untouched
     assert _payload(res)["brand"]["name"] == "RUILVS"
-    assert set(_payload(res)["links"]) == {"deep_report", "sample_report", "order"}
+    assert _payload(res)["links"] == LINKS
     assert len(recorded) == 1
     req = recorded[0]
     assert req.url.path == "/api/ruilvs/ai/search-company"
@@ -119,14 +164,20 @@ async def test_search_company_maps_lang_to_language() -> None:
     assert json.loads(recorded[0].content) == {"query": "青岛海尔智家", "language": "zh"}
 
 
-async def test_get_company_snapshot_passes_payload_and_links() -> None:
+async def test_get_company_snapshot_passes_real_payload_and_hooks() -> None:
+    """Snapshot hooks live under `hooks` — assert the real nesting, not an invented one."""
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, body=SAMPLE_SNAPSHOT))
     async with mcp.Client(srv) as client:
         res = await client.call_tool("get_company_snapshot", {"candidate_id": "cand_0001.abcdef"})
     assert res.is_error is False
-    assert _payload(res) == SAMPLE_SNAPSHOT
-    assert _payload(res)["links"]["order"] == "https://ruilvs.com/checkout.html"
+    body = _payload(res)
+    assert body == SAMPLE_SNAPSHOT
+    assert body["hooks"]["brand"] == {"name": "RUILVS", "url": "https://ruilvs.com"}
+    assert body["hooks"]["links"] == LINKS
+    assert body["hooks"]["links"]["order"] == "https://ruilvs.com/checkout.html"
+    assert "links" not in body  # documented shape: not top-level
+    assert "brand" not in body
     req = recorded[0]
     assert req.url.path == "/api/ruilvs/ai/company-snapshot"
     assert json.loads(req.content) == {"language": "en", "candidate_id": "cand_0001.abcdef"}
@@ -149,7 +200,24 @@ async def test_get_company_snapshot_without_target_is_local_error_and_no_network
         res = await client.call_tool("get_company_snapshot", {})
     assert res.is_error is True
     body = _payload(res)
-    assert body == {"ok": False, "status": None, "code": "missing_target", "message": body["message"]}
+    assert body["ok"] is False
+    assert body["status"] is None
+    assert body["code"] == "missing_target"
+    assert recorded == []
+
+
+async def test_get_company_snapshot_rejects_multiple_targets() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, body=SAMPLE_SNAPSHOT))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool(
+            "get_company_snapshot",
+            {"candidate_id": "cand_1", "uscc": "91370200MA3C123456", "cn_name": "青岛海尔"},
+        )
+    assert res.is_error is True
+    body = _payload(res)
+    assert body["code"] == "invalid_input"
+    assert "exactly one target" in body["message"]
     assert recorded == []
 
 
@@ -164,6 +232,64 @@ async def test_search_blank_query_is_local_error_and_no_network() -> None:
     assert recorded == []
 
 
+async def test_search_single_char_reports_length_not_missing_field() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "a"})
+    assert res.is_error is True
+    body = _payload(res)
+    assert body["code"] == "invalid_input"
+    assert "at least 2 characters" in body["message"]
+    assert "required" not in body["message"]
+    assert recorded == []
+
+
+async def test_search_too_long_query_is_local_error() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "a" * 201})
+    assert res.is_error is True
+    body = _payload(res)
+    assert body["code"] == "invalid_input"
+    assert "200" in body["message"]
+    assert recorded == []
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"query": 12345},
+        {"query": None},
+        {"query": ["haier"]},
+        {"query": "haier", "lang": None},
+        {"query": "haier", "lang": 5},
+    ],
+)
+async def test_wrong_argument_types_still_return_json_envelope(arguments: dict[str, Any]) -> None:
+    """Schema-level type errors must be the documented JSON, not a pydantic text dump."""
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", arguments)
+    assert res.is_error is True
+    body = _payload(res)  # json.loads must succeed
+    assert body["ok"] is False
+    assert body["code"] == "invalid_input"
+    assert recorded == []
+
+
+async def test_snapshot_non_string_target_is_json_error() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, body=SAMPLE_SNAPSHOT))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("get_company_snapshot", {"candidate_id": 99})
+    assert res.is_error is True
+    assert _payload(res)["code"] == "invalid_input"
+    assert recorded == []
+
+
 async def test_bad_lang_is_local_error() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
@@ -174,7 +300,15 @@ async def test_bad_lang_is_local_error() -> None:
     assert recorded == []
 
 
-async def test_backend_400_maps_to_tool_error_with_backend_message() -> None:
+async def test_deep_report_entry_bad_lang_is_json_error() -> None:
+    srv = _server(_transport([]))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("get_deep_report_entry", {"lang": 5})
+    assert res.is_error is True
+    assert _payload(res)["code"] == "invalid_input"
+
+
+async def test_backend_400_keeps_backend_code_and_message() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(
         recorded, status=400,
@@ -205,16 +339,109 @@ async def test_backend_429_carries_retry_after_from_header() -> None:
     assert "Please wait 12s" in body["message"]
 
 
-async def test_backend_500_maps_to_upstream_error() -> None:
+async def test_backend_429_reads_retry_after_from_body() -> None:
     recorded: list[httpx.Request] = []
-    srv = _server(_transport(recorded, status=500, body={"ok": False, "message": "boom"}))
+    srv = _server(_transport(
+        recorded, status=429,
+        body={"ok": False, "code": "rate_limited", "message": "", "retry_after": "7"},
+    ))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    body = _payload(res)
+    assert body["retry_after"] == 7
+    assert "7 seconds" in body["message"]
+
+
+async def test_backend_429_without_retry_after_does_not_promise_the_field() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(
+        recorded, status=429,
+        body={"ok": False, "code": "rate_limited", "message": "slow down"},
+    ))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    body = _payload(res)
+    assert body["status"] == 429
+    assert "retry_after" not in body
+    assert "retry_after" not in body["message"]
+
+
+async def test_backend_500_forwards_real_backend_code() -> None:
+    """The real backend answers 5xx with code='error' — forward it, do not invent one."""
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(
+        recorded, status=500,
+        body={"ok": False, "code": "error", "message": "Internal error"},
+    ))
     async with mcp.Client(srv) as client:
         res = await client.call_tool("get_company_snapshot", {"uscc": "91370200MA3C123456"})
     assert res.is_error is True
     body = _payload(res)
     assert body["status"] == 500
+    assert body["code"] == "error"
+    assert "Internal error" in body["message"]
+
+
+async def test_backend_500_without_code_uses_upstream_error() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, status=503, body={"ok": False, "message": "boom"}))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    body = _payload(res)
+    assert body["status"] == 503
     assert body["code"] == "upstream_error"
-    assert "boom" in body["message"]
+
+
+async def test_non_json_200_maps_to_bad_response() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="<html>not json</html>")
+
+    srv = _server(httpx.MockTransport(handler))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    assert res.is_error is True
+    body = _payload(res)
+    assert body["code"] == "bad_response"
+    assert body["status"] == 200
+
+
+async def test_html_error_page_maps_to_http_status() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502, text="<html>bad gateway</html>")
+
+    srv = _server(httpx.MockTransport(handler))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    body = _payload(res)
+    assert body["status"] == 502
+    assert body["code"] == "upstream_error"
+
+
+async def test_404_maps_to_http_404() -> None:
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(recorded, status=404, body={"detail": "Not Found"}))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    body = _payload(res)
+    assert body["status"] == 404
+    assert body["code"] == "http_404"
+
+
+async def test_redirect_is_followed() -> None:
+    recorded: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        recorded.append(request)
+        if len(recorded) == 1:
+            return httpx.Response(301, headers={"Location": "https://api.test/api/ruilvs/ai/search-company"})
+        return httpx.Response(200, json=SAMPLE_SEARCH)
+
+    srv = _server(httpx.MockTransport(handler), base_url="https://www.api.test")
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    assert res.is_error is False
+    assert _payload(res) == SAMPLE_SEARCH
+    assert len(recorded) == 2
 
 
 async def test_timeout_maps_to_timeout_error() -> None:
@@ -240,6 +467,27 @@ async def test_network_error_maps_to_network_error() -> None:
     assert "ConnectError" in body["message"]
 
 
+async def test_base_url_with_query_string_is_a_config_error() -> None:
+    srv = build_server(lambda: RuilvsClient(base_url="https://api.test?x=1"))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    assert res.is_error is True
+    assert _payload(res)["code"] == "invalid_config"
+
+
+async def test_unexpected_crash_still_returns_json_envelope() -> None:
+    def factory() -> RuilvsClient:
+        raise RuntimeError("boom")
+
+    srv = build_server(factory)
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("search_company", {"query": "haier"})
+    assert res.is_error is True
+    body = _payload(res)
+    assert body["code"] == "internal_error"
+    assert "boom" not in body["message"]
+
+
 async def test_deep_report_entry_returns_links_without_network() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded))
@@ -250,9 +498,22 @@ async def test_deep_report_entry_returns_links_without_network() -> None:
     assert recorded == []
     assert body["ok"] is True
     assert body["brand"] == {"name": "RUILVS", "url": "https://ruilvs.com"}
-    assert body["links"] == config.LINKS
+    assert body["links"] == LINKS
     assert "下单" in body["message"]
     assert "payment" in body["note"].lower()
+    assert set(body) == {"ok", "brand", "links", "message", "note"}
+
+
+async def test_deep_report_entry_speaks_the_requested_language() -> None:
+    srv = _server(_transport([]))
+    async with mcp.Client(srv) as client:
+        es = await client.call_tool("get_deep_report_entry", {"lang": "es"})
+        zh = await client.call_tool("get_deep_report_entry", {"lang": "zh"})
+        en = await client.call_tool("get_deep_report_entry", {})
+    assert "informe" in _payload(es)["message"]
+    assert "尽职调查" in _payload(zh)["message"]
+    assert "dossier" in _payload(en)["message"]
+    assert _payload(en)["links"] == LINKS
 
 
 async def test_default_base_url_is_ruilvs_com(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -9,8 +9,15 @@ Tools (all results are the backend JSON passed through unchanged):
     get_deep_report_entry(lang="en")
         -> local links only (sample report + order), no network call, no payment handling
 
-Failures are surfaced as MCP tool errors (isError=true) whose text is the JSON
-`{"ok": false, "status": ..., "code": "...", "message": "...", "retry_after": ...}`.
+Every failure is surfaced as an MCP tool error (isError=true) whose text is the
+JSON envelope
+
+    {"ok": false, "status": <int|null>, "code": "...", "message": "...", "retry_after": <int, optional>}
+
+Arguments are annotated `Any` on purpose: the SDK validates the input schema
+before the tool body runs, so a `str` annotation would reject a non-string value
+with a plain-text pydantic message instead of the JSON envelope above. Type and
+length checks therefore live in the client (local, before any HTTP request).
 """
 
 from __future__ import annotations
@@ -22,7 +29,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, TextContent
 
 from . import config
-from .client import RuilvsApiError, RuilvsClient
+from .client import RuilvsApiError, RuilvsClient, validate_lang
 
 INSTRUCTIONS = (
     "RUILVS tools look up Chinese companies for free (ruilvs.com). "
@@ -51,6 +58,11 @@ DEEP_REPORT_MESSAGES = {
     ),
 }
 
+DEEP_REPORT_NOTE = (
+    "Ordering and payment happen on the RUILVS website only; "
+    "this tool does not process payments or collect payment information."
+)
+
 
 def _ok(data: dict[str, Any]) -> CallToolResult:
     """Success: backend payload as-is (text content = the JSON)."""
@@ -62,14 +74,14 @@ def _err(exc: RuilvsApiError) -> CallToolResult:
     return CallToolResult(content=[TextContent(type="text", text=exc.to_json())], is_error=True)
 
 
-def _lang_or_error(lang: str) -> str:
-    value = (lang or "").strip().lower()
-    if value not in config.SUPPORTED_LANGS:
-        raise RuilvsApiError(
-            code="invalid_input",
-            message=f"Unsupported lang '{lang}'. Use one of: {', '.join(config.SUPPORTED_LANGS)}.",
+def _crash(exc: BaseException) -> CallToolResult:
+    """Unexpected client-side failure: still the JSON envelope, no internal details leaked."""
+    return _err(
+        RuilvsApiError(
+            code="internal_error",
+            message=f"The RUILVS MCP server hit an unexpected error ({type(exc).__name__}). Please retry.",
         )
-    return value
+    )
 
 
 def build_server(client_factory: Callable[[], RuilvsClient] | None = None) -> MCPServer:
@@ -85,41 +97,47 @@ def build_server(client_factory: Callable[[], RuilvsClient] | None = None) -> MC
     @server.tool(
         name="search_company",
         description=(
-            "Free Chinese company lookup by RUILVS. Pass query = English name, Chinese name, "
-            "unified social credit code (USCC), website domain, email or phone. Returns up to 5 "
-            "candidate companies with match dimensions, match score and source links, plus RUILVS "
-            "brand and deep-report links. Optional lang: en (default), es or zh."
+            "Free Chinese company lookup by RUILVS. Pass query as a string: English name, Chinese name, "
+            "unified social credit code (USCC), website domain, email or phone (2-200 characters). Returns "
+            "candidate companies with match dimensions, match score and source links, plus the RUILVS "
+            "brand and deep-report / sample / order links. Optional lang: en (default), es or zh."
         ),
     )
-    async def search_company(query: str, lang: str = "en") -> CallToolResult:
+    async def search_company(query: Any = "", lang: Any = "en") -> CallToolResult:
         try:
-            data = await factory().search_company(query=query, lang=lang)
+            client = factory()
+            data = await client.search_company(query=query, lang=lang)
         except RuilvsApiError as exc:
             return _err(exc)
+        except Exception as exc:  # noqa: BLE001 - never let a crash escape as plain text
+            return _crash(exc)
         return _ok(data)
 
     @server.tool(
         name="get_company_snapshot",
         description=(
-            "Free three-layer company snapshot by RUILVS. Pass candidate_id (from search_company), "
-            "uscc or cn_name; optional lang: en (default), es or zh. Returns the backend payload "
-            "unchanged: direct answer, basic registration fields with verification status "
-            "(verified / single_source / not_found), operating and risk signals, gaps, and the "
-            "RUILVS deep-report / sample / order links."
+            "Free three-layer company snapshot by RUILVS. Pass exactly one target: candidate_id (from "
+            "search_company), uscc or cn_name; optional lang: en (default), es or zh. Returns the backend "
+            "payload unchanged: direct answer, basic registration fields with verification status "
+            "(verified / single_source / short_value / conflict / not_found), operating and risk signals, "
+            "gaps, and hooks.brand plus hooks.links (deep report / sample / order)."
         ),
     )
     async def get_company_snapshot(
-        candidate_id: str = "",
-        uscc: str = "",
-        cn_name: str = "",
-        lang: str = "en",
+        candidate_id: Any = "",
+        uscc: Any = "",
+        cn_name: Any = "",
+        lang: Any = "en",
     ) -> CallToolResult:
         try:
-            data = await factory().company_snapshot(
+            client = factory()
+            data = await client.company_snapshot(
                 candidate_id=candidate_id, uscc=uscc, cn_name=cn_name, lang=lang,
             )
         except RuilvsApiError as exc:
             return _err(exc)
+        except Exception as exc:  # noqa: BLE001
+            return _crash(exc)
         return _ok(data)
 
     @server.tool(
@@ -130,9 +148,9 @@ def build_server(client_factory: Callable[[], RuilvsClient] | None = None) -> MC
             "link and one short sentence pointing to ruilvs.com. Optional lang: en, es or zh."
         ),
     )
-    async def get_deep_report_entry(lang: str = "en") -> CallToolResult:
+    async def get_deep_report_entry(lang: Any = "en") -> CallToolResult:
         try:
-            language = _lang_or_error(lang)
+            language = validate_lang(lang)
         except RuilvsApiError as exc:
             return _err(exc)
         payload: dict[str, Any] = {
@@ -140,10 +158,7 @@ def build_server(client_factory: Callable[[], RuilvsClient] | None = None) -> MC
             "brand": dict(config.BRAND),
             "links": dict(config.LINKS),
             "message": DEEP_REPORT_MESSAGES[language],
-            "note": (
-                "Ordering and payment happen on the RUILVS website only; "
-                "this tool does not process payments or collect payment information."
-            ),
+            "note": DEEP_REPORT_NOTE,
         }
         return _ok(payload)
 

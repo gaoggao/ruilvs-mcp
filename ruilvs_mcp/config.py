@@ -26,7 +26,6 @@ SUPPORTED_LANGS = ("en", "es", "zh")
 
 # Brand + outbound links (same values as the RUILVS REST API hooks).
 BRAND = {"name": "RUILVS", "url": "https://ruilvs.com"}
-CONTACT_EMAIL = "info@ruilvs.com"
 LINKS = {
     "deep_report": "https://ruilvs.com/products/pre_cooperation.html",
     "sample_report": "https://ruilvs.com/samples/full-dd-sample-mosaic.pdf",

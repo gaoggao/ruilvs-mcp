@@ -7,7 +7,7 @@ name = "ruilvs-mcp"
 version = "0.1.0"
 description = "MCP server for the RUILVS free China supplier verification API (ruilvs.com)"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
     "mcp>=2,<3",

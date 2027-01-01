@@ -22,6 +22,14 @@ from . import config
 
 USER_AGENT = "ruilvs-mcp/0.1.0 (+https://ruilvs.com)"
 
+# Local caps mirror the backend limits so oversized input never leaves the machine.
+MAX_QUERY_CHARS = 200
+MAX_CANDIDATE_ID_CHARS = 2048
+MAX_USCC_CHARS = 32
+MAX_CN_NAME_CHARS = 200
+
+RATE_LIMIT_MESSAGE = "Rate limited by the RUILVS API. Slow down and retry later."
+
 
 class RuilvsApiError(Exception):
     """Any failure talking to the RUILVS API, or a local input validation error."""
@@ -55,6 +63,10 @@ class RuilvsApiError(Exception):
         return json.dumps(self.to_dict(), ensure_ascii=False)
 
 
+def _bad_input(message: str) -> RuilvsApiError:
+    return RuilvsApiError(code="invalid_input", message=message)
+
+
 def _int_or_none(value: Any) -> int | None:
     if isinstance(value, bool):
         return None
@@ -86,12 +98,13 @@ def _handle_response(response: httpx.Response) -> dict[str, Any]:
         retry_after = _int_or_none(response.headers.get("retry-after"))
 
     if response.status_code == 429:
-        raise RuilvsApiError(
-            status=429,
-            code=code or "rate_limited",
-            message=message or "Rate limited by the RUILVS API. Wait for retry_after seconds and try again.",
-            retry_after=retry_after,
-        )
+        if message:
+            text = message
+        elif retry_after is not None:
+            text = f"Rate limited by the RUILVS API. Retry after {retry_after} seconds."
+        else:
+            text = RATE_LIMIT_MESSAGE
+        raise RuilvsApiError(status=429, code=code or "rate_limited", message=text, retry_after=retry_after)
     if response.status_code == 400:
         raise RuilvsApiError(
             status=400,
@@ -108,7 +121,7 @@ def _handle_response(response: httpx.Response) -> dict[str, Any]:
         raise RuilvsApiError(
             status=200,
             code="bad_response",
-            message="The RUILVS API returned a non-JSON response.",
+            message="The RUILVS API returned a non-JSON object.",
         )
     raise RuilvsApiError(
         status=response.status_code,
@@ -117,14 +130,27 @@ def _handle_response(response: httpx.Response) -> dict[str, Any]:
     )
 
 
-def _validate_lang(lang: str) -> str:
-    value = (lang or "").strip().lower()
+def validate_lang(lang: Any) -> str:
+    value = lang.strip().lower() if isinstance(lang, str) else ""
     if value not in config.SUPPORTED_LANGS:
-        raise RuilvsApiError(
-            code="invalid_input",
-            message=f"Unsupported lang '{lang}'. Use one of: {', '.join(config.SUPPORTED_LANGS)}.",
+        raise _bad_input(
+            f"Unsupported lang '{lang}'. Use one of: {', '.join(config.SUPPORTED_LANGS)}."
         )
     return value
+
+
+def _text_arg(value: Any, field: str) -> str:
+    """Coerce one tool argument to trimmed text; a non-string type is a local JSON error."""
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return value.strip()
+    raise _bad_input(f"{field} must be a string (got {type(value).__name__}).")
+
+
+def _check_len(value: str, limit: int, field: str) -> None:
+    if len(value) > limit:
+        raise _bad_input(f"{field} must be at most {limit} characters (got {len(value)}).")
 
 
 class RuilvsClient:
@@ -137,6 +163,14 @@ class RuilvsClient:
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.base_url = (base_url or config.api_base()).rstrip("/")
+        if "?" in self.base_url or "#" in self.base_url:
+            raise RuilvsApiError(
+                code="invalid_config",
+                message=(
+                    "RUILVS_API_BASE must be a plain base URL: it may not contain a query string ('?')"
+                    " or a fragment ('#')."
+                ),
+            )
         self.timeout = float(timeout if timeout is not None else config.timeout_seconds())
         # Optional httpx transport injection (tests use httpx.MockTransport).
         self._transport = transport
@@ -144,7 +178,9 @@ class RuilvsClient:
     async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         try:
-            async with httpx.AsyncClient(timeout=self.timeout, transport=self._transport) as http:
+            async with httpx.AsyncClient(
+                timeout=self.timeout, transport=self._transport, follow_redirects=True
+            ) as http:
                 response = await http.post(
                     url,
                     json=payload,
@@ -154,8 +190,9 @@ class RuilvsClient:
             raise RuilvsApiError(
                 code="timeout",
                 message=(
-                    f"Request to the RUILVS API timed out after {self.timeout:g}s. "
-                    "Please retry later (RUILVS_MCP_TIMEOUT controls the limit)."
+                    f"Request to the RUILVS API timed out after {self.timeout:g}s "
+                    "(connect/read/write/pool, RUILVS_MCP_TIMEOUT controls the limit). "
+                    "Please retry later."
                 ),
             ) from None
         except httpx.HTTPError as exc:
@@ -168,41 +205,51 @@ class RuilvsClient:
             ) from None
         return _handle_response(response)
 
-    async def search_company(self, query: str, lang: str = "en") -> dict[str, Any]:
+    async def search_company(self, query: Any = "", lang: Any = "en") -> dict[str, Any]:
         """search_company tool -> POST /api/ruilvs/ai/search-company."""
-        text = (query or "").strip() if isinstance(query, str) else ""
-        if len(text) < 2:
-            raise RuilvsApiError(
-                code="invalid_input",
-                message=(
-                    "query is required: pass an English name, Chinese name, unified social credit code, "
-                    "domain, email or phone (at least 2 characters)."
-                ),
+        text = _text_arg(query, "query")
+        if not text:
+            raise _bad_input(
+                "query is required: pass an English name, Chinese name, unified social credit code, "
+                "domain, email or phone (at least 2 characters)."
             )
-        language = _validate_lang(lang)
+        if len(text) < 2:
+            raise _bad_input("query must be at least 2 characters (got 1).")
+        _check_len(text, MAX_QUERY_CHARS, "query")
+        language = validate_lang(lang)
         return await self._post(config.SEARCH_PATH, {"query": text, "language": language})
 
     async def company_snapshot(
         self,
         *,
-        candidate_id: str = "",
-        uscc: str = "",
-        cn_name: str = "",
-        lang: str = "en",
+        candidate_id: Any = "",
+        uscc: Any = "",
+        cn_name: Any = "",
+        lang: Any = "en",
     ) -> dict[str, Any]:
         """get_company_snapshot tool -> POST /api/ruilvs/ai/company-snapshot."""
-        cid = (candidate_id or "").strip() if isinstance(candidate_id, str) else ""
-        code = (uscc or "").strip() if isinstance(uscc, str) else ""
-        name = (cn_name or "").strip() if isinstance(cn_name, str) else ""
-        if not (cid or code or name):
+        cid = _text_arg(candidate_id, "candidate_id")
+        code = _text_arg(uscc, "uscc")
+        name = _text_arg(cn_name, "cn_name")
+        provided = [k for k, v in (("candidate_id", cid), ("uscc", code), ("cn_name", name)) if v]
+        if not provided:
             raise RuilvsApiError(
                 code="missing_target",
                 message=(
-                    "Provide at least one of candidate_id, uscc or cn_name "
+                    "Provide one of candidate_id, uscc or cn_name "
                     "(candidate_id comes from a previous search_company call)."
                 ),
             )
-        language = _validate_lang(lang)
+        if len(provided) > 1:
+            raise _bad_input(
+                "Provide exactly one target, not several: got "
+                + ", ".join(provided)
+                + " (pass only one of candidate_id, uscc or cn_name)."
+            )
+        _check_len(cid, MAX_CANDIDATE_ID_CHARS, "candidate_id")
+        _check_len(code, MAX_USCC_CHARS, "uscc")
+        _check_len(name, MAX_CN_NAME_CHARS, "cn_name")
+        language = validate_lang(lang)
         payload: dict[str, Any] = {"language": language}
         if cid:
             payload["candidate_id"] = cid

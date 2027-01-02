@@ -47,7 +47,7 @@ INSTRUCTIONS = (
     "shareholders summary; operating and risk signals) plus the same data as structured fields. "
     "Values marked verified were found on at least two distinct public record websites; single-source values are marked as such. "
     "Input clues (email, domain, phone, address) are sent only to the RUILVS API to locate the company; the search "
-    "response echoes the query text that was passed, so do not paste secrets into it. "
+    "response echoes the query text that was passed, so do not paste sensitive data into it. "
     "RUILVS is not a law firm and this is not legal advice. "
     "Free tier: no API key, no charge; normal interactive use is free, subject to rate limits (per IP) — please do not bulk-scrape. "
     "For a full dossier, call get_deep_report_entry for the sample and order links."

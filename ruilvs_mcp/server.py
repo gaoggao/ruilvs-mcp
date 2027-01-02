@@ -44,9 +44,10 @@ INSTRUCTIONS = (
     "get_company_snapshot with search_id + choice. get_company_snapshot returns report_text, a plain-text company sheet "
     "ready to show (registration status first: Active / Deregistered / Revoked / No registration record found / To be "
     "verified; basic information in Chinese with English or Spanish renderings; subscribed vs paid-in capital; "
-    "shareholders summary; three operating and three risk signals) plus the same data as structured fields. "
+    "shareholders summary; operating and risk signals) plus the same data as structured fields. "
     "Values marked verified were found on at least two distinct public record websites; single-source values are marked as such. "
-    "Input clues (email, domain, phone, address) are used only to locate the company and never appear in the output. "
+    "Input clues (email, domain, phone, address) are sent only to the RUILVS API to locate the company; the search "
+    "response echoes the query text that was passed, so do not paste secrets into it. "
     "RUILVS is not a law firm and this is not legal advice. "
     "Free tier: no API key, no charge; normal interactive use is free, subject to rate limits (per IP) — please do not bulk-scrape. "
     "For a full dossier, call get_deep_report_entry for the sample and order links."
@@ -155,8 +156,9 @@ def build_server(client_factory: Callable[[], RuilvsClient] | None = None) -> MC
             "candidate_id, uscc or cn_name; "
             "optional lang: en (default), es or zh. Returns report_text (show it to the user as is: registration status "
             "first, then basic information, business scope, shareholders summary, operating and risk signals, disclaimer "
-            "and links) plus the same content as structured fields with verification status "
-            "(verified / single_source / conflict / short_value / not_found)."
+            "and links) plus the same content as structured fields. A value marked verified was found on at least two "
+            "distinct public record websites; other values are marked single_source, conflict, short_value, not_found "
+            "or a field-specific marker."
         ),
     )
     async def get_company_snapshot(

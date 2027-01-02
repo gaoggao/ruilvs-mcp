@@ -21,9 +21,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import config
+from . import __version__, config
 
-USER_AGENT = "ruilvs-mcp/0.1.0 (+https://ruilvs.com)"
+USER_AGENT = f"ruilvs-mcp/{__version__} (+https://ruilvs.com)"
 
 # Local caps mirror the backend limits so oversized input never leaves the machine.
 MAX_QUERY_CHARS = 200

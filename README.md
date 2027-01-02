@@ -73,7 +73,7 @@ To evaluate the same two lookups from a hosted assistant, use the public REST AP
 | `get_company_snapshot(search_id, choice)` | `POST https://ruilvs.com/api/ruilvs/ai/company-snapshot` with `{"search_id": "<search_id from the search>", "choice": "1", "language": "en"}` |
 | `get_deep_report_entry(lang)` | No request: it only returns the sample report link and the order link on ruilvs.com. |
 
-Both endpoints accept JSON bodies, return JSON, and are rate-limited as described under [Free tier rules](#free-tier-rules). The field reference below documents the response shapes.
+Both endpoints accept JSON bodies, return JSON, and are rate-limited as described under [Free tier rules](#free-tier-rules). The request body field is named `language` (not `lang`, the name of the MCP tool argument); an unknown field such as `lang` is ignored and the response comes back in English. The field reference below documents the response shapes.
 
 ## Environment variables
 
@@ -94,12 +94,12 @@ Find candidate Chinese companies from a name, credit code, domain, email or phon
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
-| `query` | string | yes | English name, Chinese name, unified social credit code (USCC), website domain, email or phone (2–200 characters). |
+| `query` | string | yes | English name, Chinese name, unified social credit code (USCC), website domain, email, phone or part of the address (2–200 characters). |
 | `lang` | string | no | `en` (default), `es` or `zh`. |
 
 The response lists numbered `candidates` (each with a `choice` number and a `candidate_id`), a `search_id`, `confident` (one company matched clearly) and `needs_more_info` (several similar companies matched — show the list and ask which one).
 
-Illustrative example — the company, the credit code and the identifiers below are fictional and only show the response shape. `sources` (the list of public record pages a candidate was matched on: `title`, `url`, `date`) is omitted here; `source_count` is kept.
+Illustrative example (excerpt) — the company, the credit code and the identifiers below are fictional and only show the response shape. `sources` (the list of public record pages a candidate was matched on: `title`, `url`, `date`) is omitted here and `source_count` is kept; a few other fields may be present in a real response.
 
 ```json
 {
@@ -142,7 +142,7 @@ Illustrative example — the company, the credit code and the identifiers below 
 
 ### 2. `get_company_snapshot`
 
-Issues the free company sheet (plain text, about three pages): registration status first (Active / Deregistered / Revoked / No registration record found / To be verified), basic registration fields in Chinese with English or Spanish renderings, subscribed vs paid-in capital, business scope, shareholders summary, operating and risk signals, disclaimer and links — plus the same data as structured `fields` with verification status.
+Returns the free company sheet (plain text, about three pages): registration status first (Active / Deregistered / Revoked / No registration record found / To be verified), basic registration fields in Chinese with English or Spanish renderings, subscribed vs paid-in capital, business scope, shareholders summary, operating and risk signals, disclaimer and links — plus the same data as structured `fields` with verification status.
 
 | Argument | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -152,7 +152,7 @@ Issues the free company sheet (plain text, about three pages): registration stat
 | `candidate_id` | string | one of the four targets | Identifier of a candidate from a previous `search_company` call. |
 | `lang` | string | no | `en` (default), `es` or `zh`. |
 
-Pass exactly one target (the pair `search_id` + `choice` counts as one). Passing several is rejected locally with `invalid_input` before any request (the backend would otherwise mix them silently: an explicit `uscc` wins and the `candidate_id` only fills the gaps, and when no `uscc` is given the snapshot resolver prefers `cn_name`).
+Pass exactly one target (the pair `search_id` + `choice` counts as one). Passing several is rejected locally with `invalid_input` before any request, so the target is never ambiguous. `search_id` on its own (without `choice`) is also accepted and forwarded as given.
 
 Illustrative example (excerpt — same fictional company as above). For snapshots the links are nested under **`hooks`** (`hooks.brand` and `hooks.links`); there is no top-level `brand`/`links`.
 
@@ -197,7 +197,7 @@ Illustrative example (excerpt — same fictional company as above). For snapshot
 }
 ```
 
-`fields.<name>.verification` is one of `verified`, `single_source`, `conflict`, `short_value`, `not_found` (see *Honest by design* above). `gaps` lists the field names the free tier could not confirm. The response may also carry additional fields; this MCP server returns all of them unchanged.
+A value marked `verified` was found on at least two distinct public record websites; other values are marked `single_source`, `conflict`, `short_value` or `not_found` (see *Honest by design* above), or carry a field-specific marker. `gaps` lists the field names the free tier could not confirm. The response may also carry additional fields; this MCP server returns all of them unchanged.
 
 ### 3. `get_deep_report_entry`
 
@@ -234,10 +234,10 @@ Failures come back as MCP tool errors (`isError: true`) whose text is always the
 | `code` | `status` | When |
 | --- | --- | --- |
 | `missing_target` | `null` | `get_company_snapshot` without `search_id`+`choice`, `candidate_id`, `uscc` or `cn_name` — caught locally. |
-| `invalid_input` | `null` | Local check failed: blank or single-character `query`, `query` over 200 characters, several targets at once, non-string argument, unsupported `lang`. No request is made. |
+| `invalid_input` | `null` | Local check failed: blank or single-character `query`, `query` over 200 characters, several targets at once, `choice` without `search_id`, a non-numeric `choice`, an over-length target value, a non-string argument, an unsupported `lang`. No request is made. |
 | `invalid_config` | `null` | `RUILVS_API_BASE` is not an absolute `http(s)` URL with a host, or it contains `?` or `#`. |
 | `rate_limited` | `429` | The API asked you to slow down — wait `retry_after` seconds when present. |
-| `empty_query`, `invalid_candidate_id`, `invalid_search_id`, `invalid_choice`, `ambiguous` (with numbered `candidates`), `missing_target`, `invalid_input` | `400` | The API rejected the request. The `code` and `message` are whatever the backend returned (`invalid_input` at 400 means a value was too long or of the wrong type). The backend never rejects `lang`: it silently falls back to `en`, while this MCP server rejects an unsupported `lang` locally instead. |
+| `empty_query`, `invalid_candidate_id`, `invalid_search_id`, `invalid_choice`, `ambiguous` (with numbered `candidates`), `missing_target`, `invalid_input` | `400` | The API rejected the request. The `code` and `message` are whatever the backend returned (`invalid_input` at 400 means a value was too long or of the wrong type). This MCP server rejects an unsupported `lang` locally instead. |
 | `error` | `5xx` | The backend failed. It answers 5xx with `code: "error"`; `upstream_error` is used only when a proxy returns 5xx without a JSON `code`. Retry later. |
 | `http_<status>` | other | Any other unexpected status (e.g. `http_404`, `http_405`), with the backend message when there is one. |
 | `timeout` | `null` | No answer within `RUILVS_MCP_TIMEOUT` (per connect/read/write/pool phase, default 30s). |

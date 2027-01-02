@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [0.1.1] - 2027-01-02
 
-Documentation and packaging cleanup; no change to the tool behaviour.
+Documentation and packaging cleanup, plus the numbered-candidate flow that was merged on the same day.
 
 ### Changed
 
@@ -26,6 +26,8 @@ Documentation and packaging cleanup; no change to the tool behaviour.
 
 ### Added
 
+- `get_company_snapshot` accepts `search_id` + `choice` (the number the user replied with from a
+  `search_company` call), so a multi-candidate search can be followed up without copying a credit code.
 - A section on testing the same lookups from hosted assistants such as ChatGPT through the public
   REST API (there is no hosted MCP endpoint).
 - `SECURITY.md`, project URLs, keywords and trove classifiers in `pyproject.toml`.

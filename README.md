@@ -69,8 +69,8 @@ To evaluate the same two lookups from a hosted assistant, use the public REST AP
 
 | What the MCP tool does | Equivalent REST call |
 | --- | --- |
-| `search_company(query, lang)` | `POST https://ruilvs.com/api/ruilvs/ai/search-company` with `{"query": "<name, USCC, domain, email or phone>", "lang": "en"}` |
-| `get_company_snapshot(search_id, choice)` | `POST https://ruilvs.com/api/ruilvs/ai/company-snapshot` with `{"search_id": "<search_id from the search>", "choice": "1", "lang": "en"}` |
+| `search_company(query, lang)` | `POST https://ruilvs.com/api/ruilvs/ai/search-company` with `{"query": "<name, USCC, domain, email or phone>", "language": "en"}` |
+| `get_company_snapshot(search_id, choice)` | `POST https://ruilvs.com/api/ruilvs/ai/company-snapshot` with `{"search_id": "<search_id from the search>", "choice": "1", "language": "en"}` |
 | `get_deep_report_entry(lang)` | No request: it only returns the sample report link and the order link on ruilvs.com. |
 
 Both endpoints accept JSON bodies, return JSON, and are rate-limited as described under [Free tier rules](#free-tier-rules). The field reference below documents the response shapes.

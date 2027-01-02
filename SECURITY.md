@@ -25,5 +25,6 @@ data, keeps no credentials (the API needs no key) and never handles payments.
 
 Please do not open a public issue for a security problem. Report it privately through GitHub
 ("Security" tab → "Report a vulnerability") if the form is available for this repository, or write
-to the maintainer through the contact page on [ruilvs.com](https://ruilvs.com). Include the version,
+to **info@ruilvs.com**, the support address published on the [About page](https://ruilvs.com/about.html)
+of ruilvs.com. Include the version,
 a description and the steps to reproduce. You can expect an initial reply within a few business days.

@@ -99,7 +99,7 @@ Find candidate Chinese companies from a name, credit code, domain, email or phon
 
 The response lists numbered `candidates` (each with a `choice` number and a `candidate_id`), a `search_id`, `confident` (one company matched clearly) and `needs_more_info` (several similar companies matched — show the list and ask which one).
 
-Illustrative example (excerpt) — the company, the credit code and the identifiers below are fictional and only show the response shape. `sources` (the list of public record pages a candidate was matched on: `title`, `url`, `date`) is omitted here and `source_count` is kept; a few other fields may be present in a real response.
+Illustrative example (excerpt) — the company, the credit code and the identifiers below are fictional and only show the response shape. `source_count` is the number of public record pages a candidate was matched on (the page list itself is not part of the response); a few other fields may be present in a real response.
 
 ```json
 {

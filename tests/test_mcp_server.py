@@ -54,7 +54,6 @@ SAMPLE_SEARCH: dict[str, Any] = {
             "match_score": 1,
             "weak_dimensions": [],
             "source_count": 2,
-            "sources": [{"title": "Public record page (illustrative)", "url": "https://records.example/page-1", "date": ""}],
         }
     ],
     "confident": True,
@@ -171,10 +170,9 @@ async def test_search_company_passes_backend_payload_through_unchanged() -> None
     assert _payload(res) == SAMPLE_SEARCH  # passthrough, hooks untouched
     assert _payload(res)["brand"]["name"] == "RUILVS"
     assert _payload(res)["links"] == LINKS
-    # Backend source rows are {title, url, date} -- pin the sub-keys (fixture URL uses a reserved example domain).
-    src = _payload(res)["candidates"][0]["sources"][0]
-    assert set(src) == {"title", "url", "date"}
-    assert src["url"].endswith(".example/page-1")
+    # The public search payload carries a source count, never the list of source pages.
+    assert "sources" not in _payload(res)["candidates"][0]
+    assert _payload(res)["candidates"][0]["source_count"] == 2
     assert "needs_more_info" in _payload(res)
     assert len(recorded) == 1
     req = recorded[0]

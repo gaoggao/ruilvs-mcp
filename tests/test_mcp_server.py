@@ -378,6 +378,27 @@ async def test_deep_report_entry_bad_lang_is_json_error() -> None:
     assert _payload(res)["code"] == "invalid_input"
 
 
+async def test_backend_404_invalid_search_id_is_passed_through_not_upstream_error() -> None:
+    """A fake / expired search_id is the caller's problem: the backend answers 404 invalid_search_id and the
+    tool result must say exactly that — never a server/upstream failure."""
+    recorded: list[httpx.Request] = []
+    srv = _server(_transport(
+        recorded, status=404,
+        body={"ok": False, "code": "invalid_search_id",
+              "message": "This search_id does not exist, has the wrong format, or has expired "
+                         "(valid 10 minutes). Run search-company again and pick a candidate number."},
+    ))
+    async with mcp.Client(srv) as client:
+        res = await client.call_tool("get_company_snapshot", {"search_id": "s.AAAA.BBBB", "choice": "1"})
+    assert res.is_error is True
+    body = _payload(res)
+    assert body["ok"] is False
+    assert body["status"] == 404
+    assert body["code"] == "invalid_search_id"
+    assert "search-company again" in body["message"]
+    assert body["code"] != "upstream_error" and "unavailable" not in body["message"]
+
+
 async def test_backend_400_keeps_backend_code_and_message() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(

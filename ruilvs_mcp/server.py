@@ -4,7 +4,7 @@ Tools (all results are the backend JSON passed through unchanged):
 
     search_company(query, lang="en")
         -> POST /api/ruilvs/ai/search-company
-    get_company_snapshot(candidate_id|uscc|cn_name, lang="en")
+    get_company_snapshot(search_id+choice|candidate_id|uscc|cn_name, lang="en")
         -> POST /api/ruilvs/ai/company-snapshot
     get_deep_report_entry(lang="en")
         -> local links only (sample report + order), no network call, no payment handling
@@ -45,10 +45,10 @@ INSTRUCTIONS = (
     "ready to show (registration status first: Active / Deregistered / Revoked / No registration record found / To be "
     "verified; basic information in Chinese with English or Spanish renderings; subscribed vs paid-in capital; "
     "shareholders summary; three operating and three risk signals) plus the same data as structured fields. "
-    "Values marked verified matched at least two independent public pages, single-source values are marked as such. "
+    "Values marked verified were found on at least two distinct public record websites; single-source values are marked as such. "
     "Input clues (email, domain, phone, address) are used only to locate the company and never appear in the output. "
     "RUILVS is not a law firm and this is not legal advice. "
-    "Free tier: no API key, no charge, rate-limited by interval per IP — please do not bulk-scrape. "
+    "Free tier: no API key, no charge; normal interactive use is free, subject to rate limits (per IP) — please do not bulk-scrape. "
     "For a full dossier, call get_deep_report_entry for the sample and order links."
 )
 
@@ -151,11 +151,12 @@ def build_server(client_factory: Callable[[], RuilvsClient] | None = None) -> MC
         name="get_company_snapshot",
         description=(
             "Issue the free company sheet by RUILVS (about three pages, plain text). Pass exactly one target: "
-            "search_id + choice (the number the user replied with from search_company), candidate_id, uscc or cn_name; "
+            "search_id + choice (the number the user replied with from search_company, sent as a string such as \"2\"), "
+            "candidate_id, uscc or cn_name; "
             "optional lang: en (default), es or zh. Returns report_text (show it to the user as is: registration status "
             "first, then basic information, business scope, shareholders summary, operating and risk signals, disclaimer "
             "and links) plus the same content as structured fields with verification status "
-            "(verified / single_source / conflict / not_found / not_disclosed)."
+            "(verified / single_source / conflict / short_value / not_found)."
         ),
     )
     async def get_company_snapshot(

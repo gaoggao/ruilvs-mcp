@@ -194,11 +194,12 @@ Illustrative example (excerpt — same fictional company as above). For snapshot
     "disclaimer": "…"
   },
   "data_as_of": "2027-01-02",
+  "source_note": {"basis": "public data only", "source_types": ["company credit record websites", "official public-disclosure websites"], "checked_on": "2027-01-02", "matched_on": ["company name", "unified social credit code"], "verified_rule": "A value is marked verified only when the same value is found on at least two distinct sources.", "note": "Public data only: company credit record websites and official public-disclosure websites. Every field is matched by company name and unified social credit code, and is marked verified only when the same value is found on at least two distinct sources. Checked on: 2027-01-02."},
   "cached": false
 }
 ```
 
-A value marked `verified` was found on at least two distinct public record websites (company credit record websites and official public-disclosure websites); records are aligned by company name and unified social credit code, and `source_note` in each response states the source types, the check date and the rule (plus the number of sources checked where the backend has a reliable figure). Other values are marked `single_source`, `conflict`, `short_value` or `not_found` (see *Honest by design* above), or carry a field-specific marker. `gaps` lists the field names the free tier could not confirm. The response may also carry additional fields; this MCP server returns all of them unchanged.
+A value marked `verified` was found on at least two distinct public record websites (company credit record websites and official public-disclosure websites); records are aligned by company name and unified social credit code, and the `source_note` object in search and company-snapshot responses states the source types, the check date and the rule (plus the number of sources checked where the backend has a reliable figure). Other values are marked `single_source`, `conflict`, `short_value` or `not_found` (see *Honest by design* above), or carry a field-specific marker. `gaps` lists the field names the free tier could not confirm. The response may also carry additional fields; this MCP server returns all of them unchanged.
 
 ### 3. `get_deep_report_entry`
 

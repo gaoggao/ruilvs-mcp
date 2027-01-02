@@ -5,7 +5,7 @@ China Supplier Verification MCP & API for AI Agents — free Chinese company loo
 An MCP (Model Context Protocol) server that exposes three tools for looking up Chinese companies from public records, powered by the free RUILVS REST API at [ruilvs.com](https://ruilvs.com). Works with Claude Desktop, Claude Code and any MCP-capable client (stdio, or self-hosted streamable HTTP). It is a thin client: no matching or snapshot logic is duplicated here, the backend response is passed through unchanged.
 
 - **Free** — no API key, no signup, no charge. Normal interactive use is free, subject to rate limits: the API is rate-limited per IP by interval (15 seconds between search calls, 5 seconds between snapshot calls). No bulk scraping.
-- **Honest by design** — every field says how it was verified (`verified` = the same value was found on at least two distinct public record websites, `single_source` = found on one, `conflict` = the public records disagreed, `short_value` = matched but the value is too short to be conclusive, `not_found` = the free tier could not confirm it). RUILVS never invents company data.
+- **Honest by design** — every field says how it was verified (`verified` = the same value was found on at least two distinct public record websites (company credit record websites and official government announcement websites), with records aligned by company name and unified social credit code, `single_source` = found on one, `conflict` = the public records disagreed, `short_value` = matched but the value is too short to be conclusive, `not_found` = the free tier could not confirm it). RUILVS never invents company data.
 - **Not a law firm** and nothing here is legal advice.
 
 ## Install (30 seconds)
@@ -135,6 +135,7 @@ Illustrative example (excerpt) — the company, the credit code and the identifi
     "order": "https://ruilvs.com/checkout.html"
   },
   "disclaimer": "…",
+  "source_basis": {"basis": "public data only", "source_types": ["company credit record websites", "official government announcement websites"], "source_count": 2, "checked_on": "2027-01-02", "matched_on": ["company name", "unified social credit code"], "verified_rule": "A value is marked verified only when the same value is found on at least two distinct sources."},
   "data_as_of": "2027-01-02",
   "cached": false
 }
@@ -197,7 +198,7 @@ Illustrative example (excerpt — same fictional company as above). For snapshot
 }
 ```
 
-A value marked `verified` was found on at least two distinct public record websites; other values are marked `single_source`, `conflict`, `short_value` or `not_found` (see *Honest by design* above), or carry a field-specific marker. `gaps` lists the field names the free tier could not confirm. The response may also carry additional fields; this MCP server returns all of them unchanged.
+A value marked `verified` was found on at least two distinct public record websites (company credit record websites and official government announcement websites); records are aligned by company name and unified social credit code, and `source_basis` in each response states the source types, the number of sources checked and the check date. Other values are marked `single_source`, `conflict`, `short_value` or `not_found` (see *Honest by design* above), or carry a field-specific marker. `gaps` lists the field names the free tier could not confirm. The response may also carry additional fields; this MCP server returns all of them unchanged.
 
 ### 3. `get_deep_report_entry`
 

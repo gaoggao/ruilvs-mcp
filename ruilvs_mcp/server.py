@@ -45,7 +45,7 @@ INSTRUCTIONS = (
     "ready to show (registration status first: Active / Deregistered / Revoked / No registration record found / To be "
     "verified; basic information in Chinese with English or Spanish renderings; subscribed vs paid-in capital; "
     "shareholders summary; operating and risk signals) plus the same data as structured fields. "
-    "Values marked verified were found on at least two distinct public record websites; single-source values are marked as such. "
+    "Values marked verified were found on at least two distinct public record websites (company credit record websites and official government announcement websites), aligned by company name and unified social credit code; source_basis in each response gives the source types, number of sources checked and check date. Single-source values are marked as such. "
     "Input clues (email, domain, phone, address) are sent only to the RUILVS API to locate the company; the search "
     "response echoes the query text that was passed, so do not paste sensitive data into it. "
     "RUILVS is not a law firm and this is not legal advice. "

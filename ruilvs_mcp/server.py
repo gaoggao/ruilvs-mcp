@@ -4,7 +4,7 @@ Tools (all results are the backend JSON passed through unchanged):
 
     search_company(query, lang="en")
         -> POST /api/ruilvs/ai/search-company
-    get_company_snapshot(candidate_id|uscc|cn_name, lang="en")
+    get_company_snapshot(search_id+choice|candidate_id|uscc|cn_name, lang="en")
         -> POST /api/ruilvs/ai/company-snapshot
     get_deep_report_entry(lang="en")
         -> local links only (sample report + order), no network call, no payment handling
@@ -44,11 +44,12 @@ INSTRUCTIONS = (
     "get_company_snapshot with search_id + choice. get_company_snapshot returns report_text, a plain-text company sheet "
     "ready to show (registration status first: Active / Deregistered / Revoked / No registration record found / To be "
     "verified; basic information in Chinese with English or Spanish renderings; subscribed vs paid-in capital; "
-    "shareholders summary; three operating and three risk signals) plus the same data as structured fields. "
-    "Values marked verified matched at least two independent public pages, single-source values are marked as such. "
-    "Input clues (email, domain, phone, address) are used only to locate the company and never appear in the output. "
+    "shareholders summary; operating and risk signals) plus the same data as structured fields. "
+    "Values marked verified were found on at least two distinct public record websites (company credit record websites and official public-disclosure websites), aligned by company name and unified social credit code; The source_note object in search and company-snapshot responses gives the source types, the check date and the verified rule. Single-source values are marked as such. "
+    "Input clues (email, domain, phone, address) are sent only to the RUILVS API to locate the company; the search "
+    "response echoes the query text that was passed, so do not paste sensitive data into it. "
     "RUILVS is not a law firm and this is not legal advice. "
-    "Free tier: no API key, no charge, rate-limited by interval per IP — please do not bulk-scrape. "
+    "Free tier: no API key, no charge; normal interactive use is free, subject to rate limits (per IP) — please do not bulk-scrape. "
     "For a full dossier, call get_deep_report_entry for the sample and order links."
 )
 
@@ -151,11 +152,13 @@ def build_server(client_factory: Callable[[], RuilvsClient] | None = None) -> MC
         name="get_company_snapshot",
         description=(
             "Issue the free company sheet by RUILVS (about three pages, plain text). Pass exactly one target: "
-            "search_id + choice (the number the user replied with from search_company), candidate_id, uscc or cn_name; "
+            "search_id + choice (the number the user replied with from search_company, sent as a string such as \"2\"), "
+            "candidate_id, uscc or cn_name; "
             "optional lang: en (default), es or zh. Returns report_text (show it to the user as is: registration status "
             "first, then basic information, business scope, shareholders summary, operating and risk signals, disclaimer "
-            "and links) plus the same content as structured fields with verification status "
-            "(verified / single_source / conflict / not_found / not_disclosed)."
+            "and links) plus the same content as structured fields. A value marked verified was found on at least two "
+            "distinct public record websites; other values are marked single_source, conflict, short_value, not_found "
+            "or a field-specific marker."
         ),
     )
     async def get_company_snapshot(

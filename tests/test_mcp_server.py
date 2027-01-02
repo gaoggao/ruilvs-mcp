@@ -29,35 +29,41 @@ LINKS = {
 }
 
 # Shape of POST /api/ruilvs/ai/search-company (brand + links at top level).
+# Every company name, credit code and identifier in these fixtures is fictional.
+FICTIONAL_USCC = "91370202MA3LY0000X"
+FICTIONAL_CN = "青岛临岳贸易有限公司"
+FICTIONAL_QUERY = "linyue trading"
+
 SAMPLE_SEARCH: dict[str, Any] = {
     "ok": True,
     "status": "ok",
     "language": "en",
-    "query": "haier",
+    "query": FICTIONAL_QUERY,
+    "search_id": "s.illustrative-search-id",
     "candidates": [
         {
-            "candidate_id": "cand_0001.abcdef",
-            "name_cn": "青岛海尔智家有限公司",
-            "name_en": "",
-            "uscc": "91370200MA3C123456",
+            "choice": 1,
+            "candidate_id": "cand_illustrative_0001",
+            "name_cn": FICTIONAL_CN,
+            "name_en": "Qingdao Linyue Trading Co., Ltd.",
+            "uscc": FICTIONAL_USCC,
             "status": "在业",
-            "established_year": "1984",
-            "match_dimensions": ["name", "domain"],
-            "match_score": 2,
-            "weak_dimensions": ["domain"],
+            "established_year": "2016",
+            "location": "Qingdao, Shandong",
+            "match_dimensions": ["name"],
+            "match_score": 1,
+            "weak_dimensions": [],
             "source_count": 2,
-            "sources": [{"title": "t", "url": "https://example-a.com/1", "date": ""}],
         }
     ],
+    "confident": True,
     "needs_more_info": False,
     "hint": "",
     "powered_by": "RUILVS",
     "brand": {"name": "RUILVS", "url": "https://ruilvs.com"},
     "links": dict(LINKS),
-    "weak_signal_note": "Weak signals need confirmation.",
     "disclaimer": "Not a law firm.",
-    "data_as_of": "2027-01-01",
-    "chain_calls": {"primary_calls": 1, "fallback_calls": 0, "fallback_reason": ""},
+    "data_as_of": "2027-01-02",
     "cached": False,
 }
 
@@ -67,32 +73,29 @@ SAMPLE_SNAPSHOT: dict[str, Any] = {
     "status": "ok",
     "found": True,
     "language": "en",
-    "query": {"kind": "uscc", "value": "91370200MA3C123456"},
-    "direct_answer": "RUILVS public-record snapshot.",
-    "basic_snapshot": {
-        "identity": {
-            "official_name": "青岛海尔智家有限公司",
-            "identity_confidence": "high",
-            "identity_reason": "Matched in two independent public sources.",
-        },
-        "fields": {
-            "uscc": {
-                "value": "91370200MA3C123456",
-                "verification": "verified",
-                "sources": 2,
-                "label": "Unified social credit code",
-            },
-            "registered_capital": {
-                "value": "",
-                "verification": "not_found",
-                "sources": 0,
-                "label": "Registered capital",
-            },
-        },
-        "operations": [{"label": "Website / contact presence", "status": "found", "value": "", "source_url": "", "source_date": "", "note": ""}],
-        "risks": [{"label": "Administrative penalties", "status": "checked_zero", "value": "", "source_url": "", "source_date": "", "note": ""}],
+    "query": {"kind": "candidate_id", "value": FICTIONAL_CN},
+    "registration_status": {
+        "conclusion": "active",
+        "text": "Active (在业)",
+        "raw": "在业",
+        "verification": "verified",
+        "reason": "",
     },
-    "gaps": ["Registered capital: Not verified in the free tier — an in-depth report is recommended for review."],
+    "report_text": (
+        "RUILVS — Free China Company Sheet\n────────────────────────────\n\n"
+        "1. Registration status\n   Active (在业)\n\n2. Basic information\n"
+        f"   Company name: {FICTIONAL_CN}\n       Qingdao Linyue Trading Co., Ltd.\n   …"
+    ),
+    "fields": {
+        "registration_status": {
+            "label": "Registration status", "value": "Active (在业)",
+            "verification": "verified", "conclusion": "active", "raw": "在业", "reason": "",
+        },
+        "name_cn": {"label": "Company name", "value": FICTIONAL_CN, "verification": "verified"},
+        "uscc": {"label": "Unified social credit code", "value": FICTIONAL_USCC, "verification": "single_source"},
+        "capital_subscribed": {"label": "Registered capital (subscribed)", "value": "", "verification": "not_found"},
+    },
+    "gaps": ["capital_subscribed", "capital_paid"],
     "hooks": {
         "powered_by": "RUILVS",
         "brand": {"name": "RUILVS", "url": "https://ruilvs.com"},
@@ -101,8 +104,7 @@ SAMPLE_SNAPSHOT: dict[str, Any] = {
         "error_policy": "Errors are reported as JSON, never as invented data.",
         "disclaimer": "Not a law firm and not legal advice.",
     },
-    "data_as_of": "2027-01-01",
-    "chain_calls": {"primary_calls": 1, "fallback_calls": 0, "fallback_reason": ""},
+    "data_as_of": "2027-01-02",
     "cached": False,
 }
 
@@ -163,27 +165,28 @@ async def test_search_company_passes_backend_payload_through_unchanged() -> None
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier", "lang": "en"})
+        res = await client.call_tool("search_company", {"query": "linyue trading", "lang": "en"})
     assert res.is_error is False
     assert _payload(res) == SAMPLE_SEARCH  # passthrough, hooks untouched
     assert _payload(res)["brand"]["name"] == "RUILVS"
     assert _payload(res)["links"] == LINKS
-    # Real backend source rows are {title, url, date} -- pin the sub-keys.
-    assert set(_payload(res)["candidates"][0]["sources"][0]) == {"title", "url", "date"}
+    # The public search payload carries a source count, never the list of source pages.
+    assert "sources" not in _payload(res)["candidates"][0]
+    assert _payload(res)["candidates"][0]["source_count"] == 2
     assert "needs_more_info" in _payload(res)
     assert len(recorded) == 1
     req = recorded[0]
     assert req.url.path == "/api/ruilvs/ai/search-company"
-    assert json.loads(req.content) == {"query": "haier", "language": "en"}
+    assert json.loads(req.content) == {"query": "linyue trading", "language": "en"}
 
 
 async def test_search_company_maps_lang_to_language() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "青岛海尔智家", "lang": "zh"})
+        res = await client.call_tool("search_company", {"query": "青岛临岳贸易", "lang": "zh"})
     assert res.is_error is False
-    assert json.loads(recorded[0].content) == {"query": "青岛海尔智家", "language": "zh"}
+    assert json.loads(recorded[0].content) == {"query": "青岛临岳贸易", "language": "zh"}
 
 
 async def test_get_company_snapshot_passes_real_payload_and_hooks() -> None:
@@ -191,7 +194,7 @@ async def test_get_company_snapshot_passes_real_payload_and_hooks() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, body=SAMPLE_SNAPSHOT))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("get_company_snapshot", {"candidate_id": "cand_0001.abcdef"})
+        res = await client.call_tool("get_company_snapshot", {"candidate_id": "cand_illustrative_0001"})
     assert res.is_error is False
     body = _payload(res)
     assert body == SAMPLE_SNAPSHOT
@@ -202,19 +205,20 @@ async def test_get_company_snapshot_passes_real_payload_and_hooks() -> None:
     assert "brand" not in body
     req = recorded[0]
     assert req.url.path == "/api/ruilvs/ai/company-snapshot"
-    assert json.loads(req.content) == {"language": "en", "candidate_id": "cand_0001.abcdef"}
+    assert json.loads(req.content) == {"language": "en", "candidate_id": "cand_illustrative_0001"}
 
 
 async def test_get_company_snapshot_search_id_choice_flow() -> None:
-    """候选编号流程：search_id + choice 原样透传到后端，返回 report_text 与结构化字段。"""
+    """Numbered-candidate flow: search_id + choice are forwarded as given; report_text and fields come back."""
     recorded: list[httpx.Request] = []
     body = {
         "ok": True, "status": "ok", "found": True, "language": "en",
-        "registration_status": {"conclusion": "active", "text": "Active (在营)"},
-        "report_text": "RUILVS — China Company Lookup\n────────\n1. Registration status\n   Active (在营)",
-        "fields": {"registration_status": {"label": "Registration status", "value": "Active (在营)", "verification": "verified"}},
+        "query": {"kind": "choice", "value": FICTIONAL_CN},
+        "registration_status": {"conclusion": "active", "text": "Active (在业)", "verification": "verified"},
+        "report_text": "RUILVS — Free China Company Sheet\n────────\n1. Registration status\n   Active (在业)",
+        "fields": {"registration_status": {"label": "Registration status", "value": "Active (在业)", "verification": "verified"}},
+        "gaps": [],
         "hooks": {"brand": {"name": "RUILVS", "url": "https://ruilvs.com"}, "links": dict(LINKS)},
-        "chain_calls": {"search_calls": 3, "fetch_calls": 0},
     }
     srv = _server(_transport(recorded, body=body))
     async with mcp.Client(srv) as client:
@@ -223,7 +227,7 @@ async def test_get_company_snapshot_search_id_choice_flow() -> None:
     assert res.is_error is False
     payload = _payload(res)
     assert payload == body
-    assert payload["report_text"].startswith("RUILVS — China Company Lookup")
+    assert payload["report_text"].startswith("RUILVS — Free China Company Sheet")
     assert payload["registration_status"]["conclusion"] == "active"
     assert json.loads(recorded[0].content) == {"language": "en", "search_id": "s.abc.sig", "choice": "2"}
 
@@ -235,7 +239,7 @@ async def test_get_company_snapshot_choice_without_search_id_is_local_error() ->
         res = await client.call_tool("get_company_snapshot", {"choice": "1"})
     assert res.is_error is True
     assert "choice requires search_id" in res.content[0].text
-    assert recorded == []  # 本地拦下，不发网络
+    assert recorded == []  # caught locally, no request
 
 
 async def test_get_company_snapshot_rejects_non_numeric_choice_and_multiple_targets() -> None:
@@ -243,7 +247,7 @@ async def test_get_company_snapshot_rejects_non_numeric_choice_and_multiple_targ
     srv = _server(_transport(recorded, body=SAMPLE_SNAPSHOT))
     async with mcp.Client(srv) as client:
         bad = await client.call_tool("get_company_snapshot", {"search_id": "s.abc.sig", "choice": "two"})
-        both = await client.call_tool("get_company_snapshot", {"search_id": "s.abc.sig", "choice": "1", "uscc": "91370200163562681G"})
+        both = await client.call_tool("get_company_snapshot", {"search_id": "s.abc.sig", "choice": "1", "uscc": FICTIONAL_USCC})
     assert bad.is_error is True and recorded == []
     assert both.is_error is True and "exactly one target" in both.content[0].text
     assert recorded == []
@@ -253,10 +257,10 @@ async def test_get_company_snapshot_accepts_uscc_or_cn_name() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, body=SAMPLE_SNAPSHOT))
     async with mcp.Client(srv) as client:
-        await client.call_tool("get_company_snapshot", {"uscc": "91370200MA3C123456"})
-        await client.call_tool("get_company_snapshot", {"cn_name": "青岛海尔智家有限公司", "lang": "es"})
-    assert json.loads(recorded[0].content) == {"language": "en", "uscc": "91370200MA3C123456"}
-    assert json.loads(recorded[1].content) == {"language": "es", "cn_name": "青岛海尔智家有限公司"}
+        await client.call_tool("get_company_snapshot", {"uscc": FICTIONAL_USCC})
+        await client.call_tool("get_company_snapshot", {"cn_name": "青岛临岳贸易有限公司", "lang": "es"})
+    assert json.loads(recorded[0].content) == {"language": "en", "uscc": FICTIONAL_USCC}
+    assert json.loads(recorded[1].content) == {"language": "es", "cn_name": "青岛临岳贸易有限公司"}
 
 
 async def test_get_company_snapshot_without_target_is_local_error_and_no_network() -> None:
@@ -278,7 +282,7 @@ async def test_get_company_snapshot_rejects_multiple_targets() -> None:
     async with mcp.Client(srv) as client:
         res = await client.call_tool(
             "get_company_snapshot",
-            {"candidate_id": "cand_1", "uscc": "91370200MA3C123456", "cn_name": "青岛海尔"},
+            {"candidate_id": "cand_1", "uscc": FICTIONAL_USCC, "cn_name": "青岛临岳"},
         )
     assert res.is_error is True
     body = _payload(res)
@@ -328,9 +332,9 @@ async def test_search_too_long_query_is_local_error() -> None:
     [
         {"query": 12345},
         {"query": None},
-        {"query": ["haier"]},
-        {"query": "haier", "lang": None},
-        {"query": "haier", "lang": 5},
+        {"query": ["linyue trading"]},
+        {"query": "linyue trading", "lang": None},
+        {"query": "linyue trading", "lang": 5},
     ],
 )
 async def test_wrong_argument_types_still_return_json_envelope(arguments: dict[str, Any]) -> None:
@@ -360,7 +364,7 @@ async def test_bad_lang_is_local_error() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier", "lang": "fr"})
+        res = await client.call_tool("search_company", {"query": "linyue trading", "lang": "fr"})
     assert res.is_error is True
     assert _payload(res)["code"] == "invalid_input"
     assert recorded == []
@@ -381,7 +385,7 @@ async def test_backend_400_keeps_backend_code_and_message() -> None:
         body={"ok": False, "code": "empty_query", "message": "query must be at least 2 characters"},
     ))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is True
     body = _payload(res)
     assert body["ok"] is False
@@ -397,7 +401,7 @@ async def test_backend_429_carries_retry_after_from_header() -> None:
         body={"ok": False, "code": "rate_limited", "message": "Please wait 12s"},
     ))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is True
     body = _payload(res)
     assert body["status"] == 429
@@ -412,7 +416,7 @@ async def test_backend_429_reads_retry_after_from_body() -> None:
         body={"ok": False, "code": "rate_limited", "message": "", "retry_after": "7"},
     ))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     body = _payload(res)
     assert body["retry_after"] == 7
     assert "7 seconds" in body["message"]
@@ -425,7 +429,7 @@ async def test_backend_429_without_retry_after_does_not_promise_the_field() -> N
         body={"ok": False, "code": "rate_limited", "message": "slow down"},
     ))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     body = _payload(res)
     assert body["status"] == 429
     assert "retry_after" not in body
@@ -440,7 +444,7 @@ async def test_backend_500_forwards_real_backend_code() -> None:
         body={"ok": False, "code": "error", "message": "Internal error"},
     ))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("get_company_snapshot", {"uscc": "91370200MA3C123456"})
+        res = await client.call_tool("get_company_snapshot", {"uscc": FICTIONAL_USCC})
     assert res.is_error is True
     body = _payload(res)
     assert body["status"] == 500
@@ -452,7 +456,7 @@ async def test_backend_500_without_code_uses_upstream_error() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, status=503, body={"ok": False, "message": "boom"}))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     body = _payload(res)
     assert body["status"] == 503
     assert body["code"] == "upstream_error"
@@ -464,7 +468,7 @@ async def test_non_json_200_maps_to_bad_response() -> None:
 
     srv = _server(httpx.MockTransport(handler))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is True
     body = _payload(res)
     assert body["code"] == "bad_response"
@@ -477,7 +481,7 @@ async def test_html_error_page_maps_to_http_status() -> None:
 
     srv = _server(httpx.MockTransport(handler))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     body = _payload(res)
     assert body["status"] == 502
     assert body["code"] == "upstream_error"
@@ -487,7 +491,7 @@ async def test_404_maps_to_http_404() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, status=404, body={"detail": "Not Found"}))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     body = _payload(res)
     assert body["status"] == 404
     assert body["code"] == "http_404"
@@ -503,7 +507,7 @@ async def test_redirect_is_not_followed_and_says_why() -> None:
 
     srv = _server(httpx.MockTransport(handler), base_url="https://www.api.test")
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is True
     body = _payload(res)
     assert body["status"] == 301
@@ -517,7 +521,7 @@ async def test_timeout_maps_to_timeout_error() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, exc=httpx.ReadTimeout("slow")), timeout=5.0)
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is True
     body = _payload(res)
     assert body["code"] == "timeout"
@@ -529,7 +533,7 @@ async def test_network_error_maps_to_network_error() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, exc=httpx.ConnectError("refused")))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is True
     body = _payload(res)
     assert body["code"] == "network_error"
@@ -539,7 +543,7 @@ async def test_network_error_maps_to_network_error() -> None:
 async def test_base_url_with_query_string_is_a_config_error() -> None:
     srv = build_server(lambda: RuilvsClient(base_url="https://api.test?x=1"))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is True
     assert _payload(res)["code"] == "invalid_config"
 
@@ -550,7 +554,7 @@ async def test_unexpected_crash_still_returns_json_envelope() -> None:
 
     srv = build_server(factory)
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is True
     body = _payload(res)
     assert body["code"] == "internal_error"
@@ -590,7 +594,7 @@ async def test_default_base_url_is_ruilvs_com(monkeypatch: pytest.MonkeyPatch) -
     recorded: list[httpx.Request] = []
     srv = build_server(lambda: RuilvsClient(transport=_transport(recorded, body=SAMPLE_SEARCH)))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is False
     assert str(recorded[0].url).startswith("https://ruilvs.com/api/ruilvs/ai/search-company")
 
@@ -600,7 +604,7 @@ async def test_base_url_comes_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     recorded: list[httpx.Request] = []
     srv = build_server(lambda: RuilvsClient(transport=_transport(recorded, body=SAMPLE_SEARCH)))
     async with mcp.Client(srv) as client:
-        await client.call_tool("search_company", {"query": "haier"})
+        await client.call_tool("search_company", {"query": "linyue trading"})
     assert str(recorded[0].url) == "http://127.0.0.1:9000/api/ruilvs/ai/search-company"
 
 
@@ -675,8 +679,8 @@ async def test_query_is_trimmed_before_sending() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, body=SAMPLE_SEARCH))
     async with mcp.Client(srv) as client:
-        await client.call_tool("search_company", {"query": "  haier  "})
-    assert json.loads(recorded[0].content) == {"query": "haier", "language": "en"}
+        await client.call_tool("search_company", {"query": "  linyue trading  "})
+    assert json.loads(recorded[0].content) == {"query": "linyue trading", "language": "en"}
 
 
 async def test_single_char_message_reports_the_real_length() -> None:
@@ -690,7 +694,7 @@ async def test_backend_400_without_code_falls_back_to_invalid_input() -> None:
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, status=400, body={"ok": False, "message": ""}))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     body = _payload(res)
     assert body["status"] == 400
     assert body["code"] == "invalid_input"
@@ -704,7 +708,7 @@ async def test_bool_retry_after_is_ignored() -> None:
         body={"ok": False, "code": "rate_limited", "message": "", "retry_after": True},
     ))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     body = _payload(res)
     assert body["status"] == 429
     assert "retry_after" not in body
@@ -721,7 +725,7 @@ async def test_infinite_retry_after_stays_a_429() -> None:
 
     srv = _server(httpx.MockTransport(handler))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     body = _payload(res)
     assert body["status"] == 429
     assert body["code"] == "rate_limited"
@@ -731,20 +735,20 @@ async def test_infinite_retry_after_stays_a_429() -> None:
 async def test_non_ascii_payload_is_passed_through_verbatim() -> None:
     """Chinese text and emoji must survive unescaped in the tool text."""
     payload = dict(SAMPLE_SNAPSHOT)
-    payload["direct_answer"] = "青岛海尔智家有限公司在业 ✅"
+    payload["report_text"] = "青岛临岳贸易有限公司在业 ✅"
     recorded: list[httpx.Request] = []
     srv = _server(_transport(recorded, body=payload))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("get_company_snapshot", {"uscc": "91370200MA3C123456"})
+        res = await client.call_tool("get_company_snapshot", {"uscc": FICTIONAL_USCC})
     assert _payload(res) == payload
-    assert "青岛海尔智家有限公司在业 ✅" in res.content[0].text
+    assert "青岛临岳贸易有限公司在业 ✅" in res.content[0].text
     assert "\\u" not in res.content[0].text
 
 
 async def test_scheme_less_base_url_is_invalid_config() -> None:
     srv = build_server(lambda: RuilvsClient(base_url="api.test"))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is True
     assert _payload(res)["code"] == "invalid_config"
 
@@ -763,7 +767,7 @@ async def test_non_http_scheme_or_missing_host_is_invalid_config(base: str) -> N
     """Both halves of the base-URL check are pinned: bad scheme and missing host."""
     srv = build_server(lambda: RuilvsClient(base_url=base))
     async with mcp.Client(srv) as client:
-        res = await client.call_tool("search_company", {"query": "haier"})
+        res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert res.is_error is True
     assert _payload(res)["code"] == "invalid_config"
 
@@ -778,6 +782,6 @@ async def test_crash_is_logged_with_traceback(caplog: pytest.LogCaptureFixture) 
     srv = build_server(factory)
     with caplog.at_level(logging.ERROR, logger="ruilvs_mcp"):
         async with mcp.Client(srv) as client:
-            res = await client.call_tool("search_company", {"query": "haier"})
+            res = await client.call_tool("search_company", {"query": "linyue trading"})
     assert _payload(res)["code"] == "internal_error"
     assert any(rec.exc_info for rec in caplog.records if rec.name == "ruilvs_mcp")
